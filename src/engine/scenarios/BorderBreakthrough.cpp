@@ -62,7 +62,7 @@ bool openRealmAndAttack(const Detection& det)
 // 循环条件检查任务状态：点「停止」后立即中断等待，而非傻等满全部轮询
 bool surrenderBattle()
 {
-    constexpr int kEnterBattleAttempts = 10;  // 10次 * 1秒 = 10秒
+    constexpr int kEnterBattleAttempts = 18;  // 18次 * 1秒 = 18秒
     for (int attempts = 0; attempts < kEnterBattleAttempts && TaskRunner::instance().isRunning(); ++attempts) {
         waitWithEventProcessing(1000);
 

@@ -94,7 +94,7 @@ namespace scenarios
                 //先开锁定
                 if (!awakening_isCastingLocked)
                 {
-                    QString savePathCommonUnlock = actions.opencvRecognizesAndClick(screenshotPath + "super-lock.png", 0.75, true, true);
+                    QString savePathCommonUnlock = actions.opencvRecognizesAndClick(screenshotPath + "super-lock.png", 0.75, false, true);
                     if (!savePathCommonUnlock.isEmpty())
                     {
                         awakening_isCastingLocked = true;
