@@ -111,8 +111,8 @@ namespace scenarios
                 if (isCaptain)
                 {
                     // 队长状态：首次执行（roomVacancy < 0）没有上一轮空位数据，直接进入挑战点击流程；
-                    // 后续轮次（roomVacancy >= 0）等待队友全部进入后再进入战斗。
-                    // 注意：上一轮能开战说明当时队伍是满的，记录的空位数为 0，因此不能用 > 0 作为判断，
+                    // 后续轮次（roomVacancy >= 0）等待队友重新回满上一轮开战时的阵容后再进入战斗。
+                    // 注意：上一轮开战时的空位数为 0 是正常情况（满人开战），因此不能用 > 0 作为判断，
                     // 否则满人结算后队友离开、空位重新出现时不会进入等待逻辑
                     const int prevVacancy = roomVacancy;
 
@@ -122,18 +122,19 @@ namespace scenarios
                         roomVacancy = static_cast<int>(actions.opencvFindAll(screenshotPath + "team-vacancy.png", 0.65, true).size());
                         Logger::log(QString("上一轮空位: %1，本轮等待队友进入，当前空位: %2").arg(prevVacancy).arg(roomVacancy));
 
-                        // 空位清零（队友全部进入）后才进入战斗；等待次数有显示和上限，
+                        // 等待空位回落到上一轮开战时的数量（2人队只需等1位队友，3人队等2位），
+                        // 不能固定等空位清零，否则2人队永远凑不满3人；等待次数有显示和上限，
                         // 超时后不再等待，继续执行后续逻辑
                         // 循环条件检查任务状态：点「停止」后立即中断等待，而非傻等满全部轮询
-                        for (int i = 0; roomVacancy > 0 && i < MAX_WAIT_NUM && TaskRunner::instance().isRunning(); ++i)
+                        for (int i = 0; roomVacancy > prevVacancy && i < MAX_WAIT_NUM && TaskRunner::instance().isRunning(); ++i)
                         {
-                            Logger::log(QString("等待队友进入，剩余空位: %1 (%2/%3)").arg(roomVacancy).arg(i + 1).arg(MAX_WAIT_NUM));
+                            Logger::log(QString("等待队友进入，当前空位: %1，目标空位: %2 (%3/%4)").arg(roomVacancy).arg(prevVacancy).arg(i + 1).arg(MAX_WAIT_NUM));
                             waitWithEventProcessing(MAX_WAIT_TIME);
 
                             roomVacancy = static_cast<int>(actions.opencvFindAll(screenshotPath + "team-vacancy.png", 0.65, true).size());
                         }
 
-                        if (roomVacancy > 0)
+                        if (roomVacancy > prevVacancy)
                         {
                             Logger::log(QString("等待队友超时，继续执行后续逻辑"));
                         }
