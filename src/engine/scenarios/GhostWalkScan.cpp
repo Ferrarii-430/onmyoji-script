@@ -2,6 +2,7 @@
 
 #include "ScenarioRegistry.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QString>
 #include <QtGlobal>
@@ -11,6 +12,7 @@
 #include "src/core/Logger.h"
 #include "src/engine/TaskRunner.h"
 #include "src/game/GameWindow.h"
+#include "src/game/capture/CaptureService.h"
 #include "src/game/capture/Dx11EntityScanner.h"
 
 using core::waitWithEventProcessing;
@@ -38,24 +40,59 @@ bool executeGhostWalkScan()
         return false;
     }
     if (!scanner.ensureOpen(pid)) {
-        Logger::log(QString("百鬼夜行扫描: 实体共享内存未找到 (PID=%1)"
-            " —— DLL 未注入或版本过旧（需含实体扫描子系统）").arg(pid));
-        return false;
+        // DLL 未注入时实体映射不存在。先触发一次截图完成注入（截图结果不参与
+        // 扫描），再重试映射——否则纯扫描方案在刚启动游戏的场景下永远无数据。
+        Logger::log(QString("百鬼夜行扫描: 实体共享内存未找到 (PID=%1)，尝试注入 hook DLL").arg(pid));
+        capture::captureGameWindow();
+        if (!scanner.ensureOpen(pid)) {
+            Logger::log(QString("百鬼夜行扫描: 注入后仍未找到实体共享内存 (PID=%1)"
+                " —— DLL 版本过旧（需含实体扫描子系统）或注入失败").arg(pid));
+            return false;
+        }
+        Logger::log(QString("百鬼夜行扫描: hook DLL 已注入，开始等待扫描线程出帧"));
     }
 
     // ---- 阶段 1: 等待实体出现（回合开始）----
+    // 注意 waitWithEventProcessing 的谓词约定：返回 true 表示「继续等待」，
+    // 返回 false 表示「结束等待」。写反会让 120 秒的等待变成一次轮询就返回。
     Dx11EntityScanner::Snapshot snap;
     const uint32_t baseSeq = scanner.readCurrent().sequence;
     bool appeared = false;
+    QElapsedTimer waitTimer;
+    waitTimer.start();
+    qint64 lastProgressMs = -5000;   // 首轮立即打一条，便于确认链路是否活
+    uint32_t lastSeq = baseSeq;
+    bool warnedNoSeq = false;
     waitWithEventProcessing(kWaitRoundStartMs, [&]() {
-        if (!TaskRunner::instance().isRunning()) return true;
-        auto s = scanner.readCurrent();
+        if (!TaskRunner::instance().isRunning()) return false;
+
+        const auto s = scanner.readCurrent();
         if (s.sequence != baseSeq && !s.entities.isEmpty()) {
             snap = s;
             appeared = true;
-            return true;
+            return false;
         }
-        return false;
+
+        const qint64 elapsed = waitTimer.elapsed();
+        if (elapsed - lastProgressMs >= 5000) {
+            lastProgressMs = elapsed;
+            Logger::log(QString("百鬼夜行扫描: 等待实体 %1s | seq=%2(+%3) status=%4 实体=%5 轨迹=%6 扫描=%7ms")
+                .arg(elapsed / 1000)
+                .arg(s.sequence)
+                .arg(s.sequence - baseSeq)
+                .arg(s.status)
+                .arg(s.entities.size())
+                .arg(s.trackTotal)
+                .arg(s.scanMs));
+            // seq 一直不动 = DLL 扫描线程没出帧（未启动/卡住/协议不匹配），只提示一次
+            if (!warnedNoSeq && s.sequence == lastSeq && elapsed >= 10000) {
+                warnedNoSeq = true;
+                Logger::log(QString("百鬼夜行扫描: seq 已 %1s 未前进，DLL 扫描线程未出帧，"
+                    "查看 dx11_log_%2.txt 的「实体扫描」相关行").arg(elapsed / 1000).arg(pid));
+            }
+        }
+        lastSeq = s.sequence;
+        return true;
     });
     if (!TaskRunner::instance().isRunning()) return false;
     if (!appeared) {
@@ -76,13 +113,13 @@ bool executeGhostWalkScan()
     int emptyStreak = 0;
     int frames = 0;
     waitWithEventProcessing(kCollectRoundMs, [&]() {
-        if (!TaskRunner::instance().isRunning()) return true;
+        if (!TaskRunner::instance().isRunning()) return false;
         Dx11EntityScanner::Snapshot s;
         if (scanner.poll(s)) {
             ++frames;
             if (s.entities.isEmpty()) {
-                ++emptyStreak;
-                if (emptyStreak >= kEmptyEndStreak) return true;
+                // 连续空帧 = 回合结束
+                if (++emptyStreak >= kEmptyEndStreak) return false;
             } else {
                 emptyStreak = 0;
                 for (const auto& e : s.entities) {
@@ -91,7 +128,7 @@ bool executeGhostWalkScan()
                 }
             }
         }
-        return false;
+        return true;   // 继续收集
     });
 
     // ---- 汇总 ----

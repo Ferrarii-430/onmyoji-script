@@ -30,6 +30,7 @@ public:
 
     struct Snapshot {
         uint32_t sequence = 0;
+        uint32_t status = 1;     // DLL 侧状态：0 = 本帧有有效数据，非 0 = 无
         uint32_t scanMs = 0;
         uint32_t trackTotal = 0;
         QVector<Entity> entities;
@@ -44,7 +45,8 @@ public:
     bool isOpen() const { return view_ != nullptr; }
     DWORD boundPid() const { return pid_; }
 
-    // 读取当前实体表。out.sequence 与上次相同则返回 false（无新帧）。
+    // 读取新一帧（按 sequence 去重）。空实体帧也会返回——调用方需要它来
+    // 判断「回合结束」，早期版本把空帧过滤掉会让结束判定永远不触发。
     bool poll(Snapshot& out);
     // 忽略 sequence 直接读一帧（首轮快照用）
     Snapshot readCurrent();

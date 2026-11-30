@@ -78,6 +78,7 @@ Dx11EntityScanner::Snapshot Dx11EntityScanner::readCurrent()
         if (seqBefore != seqAfter || frame.sequence != seqBefore) continue;
 
         snap.sequence = frame.sequence;
+        snap.status = frame.status;
         snap.scanMs = frame.scanMs;
         snap.trackTotal = frame.trackTotal;
         if (frame.status == 0 && frame.magic == DX11_ENTITY_MAGIC) {
@@ -105,7 +106,7 @@ bool Dx11EntityScanner::poll(Snapshot& out)
 {
     if (!view_) return false;
     Snapshot snap = readCurrent();
-    if (snap.sequence == lastSequence_ || snap.entities.isEmpty()) return false;
+    if (snap.sequence == lastSequence_) return false;
     lastSequence_ = snap.sequence;
     out = snap;
     return true;
