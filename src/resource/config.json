@@ -178,7 +178,7 @@
   {
     "id": "627CE2C8-01C9-4828-B4AE-4F5A360E7946",
     "name": "系统方案-超鬼王(日清)",
-    "visible": true,
+    "visible": false,
     "type": "system",
     "showBossConfig": true,
     "bossConfig": [
@@ -401,7 +401,7 @@
   {
     "id": "7C0CE007-30B5-4560-92B9-1892E13A8C26",
     "name": "系统方案-超鬼王(协同)",
-    "visible": true,
+    "visible": false,
     "type": "system",
     "showBossConfig": true,
     "bossConfig": [
