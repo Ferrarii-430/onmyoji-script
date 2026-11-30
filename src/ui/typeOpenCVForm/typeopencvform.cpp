@@ -6,6 +6,7 @@
 
 #include "typeopencvform.h"
 #include <QJsonObject>
+#include <QFileInfo>
 #include <QPushButton>
 #include <QBuffer>
 #include <QPainter>
@@ -19,6 +20,7 @@
 #include "src/core/Logger.h"
 #include "src/core/ProfileStore.h"
 #include "src/vision/TemplateMatcher.h"
+#include "src/vision/TemplateRef.h"
 
 TypeOpenCVForm::TypeOpenCVForm(QWidget *parent) :
     QWidget(parent), ui(new Ui::TypeOpenCVForm) {
@@ -102,17 +104,33 @@ void TypeOpenCVForm::loadFromJson(const QString &configId, const QJsonObject &ob
     }
 
     QString imagePath = obj["imagePath"].toString();
-    if (!imagePath.isEmpty())
+    if (vision::looksLikeInlineImage(imagePath))
     {
-        QString savePath = AppPaths::instance().screenshotPath() + imagePath;
-        if (!savePath.isEmpty()) {
-            QPixmap pixmap(savePath);
-            if (!pixmap.isNull()) {
-                originalPixmap_ = pixmap;
-                QTimer::singleShot(100, this, &TypeOpenCVForm::updatePreview);
-            } else {
-                ui->labelPreview->setText("图片加载失败: " + savePath);
-            }
+        // 旧配置里 imagePath 可能是内联图（裸 base64 或 data URI）。
+        // 直接当路径拼截图目录会得到一个 11 万字符的假路径，无法加载。
+        const QByteArray bytes = vision::decodeInlineImage(imagePath);
+        QPixmap pixmap;
+        if (!bytes.isEmpty() && pixmap.loadFromData(bytes))
+        {
+            originalPixmap_ = pixmap;
+            QTimer::singleShot(100, this, &TypeOpenCVForm::updatePreview);
+        }
+        else
+        {
+            ui->labelPreview->setText("内联模板图解码失败，请重新截图");
+        }
+    }
+    else if (!imagePath.isEmpty())
+    {
+        QFileInfo info(imagePath);
+        QString savePath = info.isAbsolute() ? imagePath
+                                             : AppPaths::instance().screenshotPath() + imagePath;
+        QPixmap pixmap(savePath);
+        if (!pixmap.isNull()) {
+            originalPixmap_ = pixmap;
+            QTimer::singleShot(100, this, &TypeOpenCVForm::updatePreview);
+        } else {
+            ui->labelPreview->setText("图片加载失败: " + savePath);
         }
     }
 }
@@ -189,7 +207,10 @@ QJsonObject TypeOpenCVForm::toJson() const {
         buffer.open(QIODevice::WriteOnly);
         pix.save(&buffer, "PNG");
         buffer.close();
-        obj["image"] = QString::fromLatin1(bytes.toBase64());
+        // 统一带 data URI 前缀：裸 base64 与文件路径在形态上难以区分，
+        // 落盘失败时被写进 imagePath 就会在运行期被当成超长路径处理。
+        obj["image"] = QStringLiteral("data:image/png;base64,")
+                       + QString::fromLatin1(bytes.toBase64());
     }
     return obj;
 }

@@ -78,4 +78,42 @@ struct Dx11ClickCommand {
 };
 #pragma pack(pop)
 
+// ============================================================================
+// 百鬼夜行实体扫描共享内存协议。
+// DLL 侧 (dx11_hook/src/main.cpp::EntityScanWorkerThread) 每秒做一次进程内
+// 差分：float32 对 (x,y) 且 x 持续递减 = 从右向左行走的实体（式神/道具）。
+// 实时实体表写入 OnmyojiDx11EntityShared_{pid}，本进程映射读取。
+// 结构布局必须与 DLL 侧 Dx11EntityShared 完全一致。
+// 已知限制：heroId 为 DLL 侧 ±512B 邻近 u32 ∈ [200,700] 的参考值
+// （0x100=256 等常量会污染归属），精确归属待后续升级。
+// ============================================================================
+#define DX11_ENTITY_SHARED_PREFIX L"OnmyojiDx11EntityShared"
+
+static const uint32_t DX11_ENTITY_MAGIC = 0x314E5445;   // 'ENT1'
+static const uint32_t DX11_ENTITY_VERSION = 1;
+static const uint32_t DX11_ENTITY_CAPACITY = 128;
+
+#pragma pack(push, 4)
+struct Dx11EntitySample {
+    uint64_t addr;      // 最近观测的 x float32 地址（调试/后续精确归属用）
+    float    x;         // 游戏坐标 x（追踪值）
+    float    y;         // 邻居 +4 的 float（y，噪声较多仅供参考）
+    float    vx;        // 速度（单位/秒，负值=向左）
+    uint32_t heroId;    // 邻近归属参考值（0=无）
+    uint32_t obs;       // 轨迹观测帧数
+    char     name[32];  // UTF-8 名称（预留）
+};
+struct Dx11EntityShared {
+    uint32_t magic;        // DX11_ENTITY_MAGIC
+    uint32_t version;      // DX11_ENTITY_VERSION
+    uint32_t sequence;     // 每轮成功扫描自增（读端据此判断新帧）
+    uint32_t status;       // 0 = 有有效数据
+    uint32_t entityCount;  // 本帧有效实体数
+    uint32_t trackTotal;   // 累计轨迹数
+    uint32_t scanMs;       // 本轮扫描耗时（毫秒）
+    uint32_t reserved;
+    Dx11EntitySample entities[DX11_ENTITY_CAPACITY];
+};
+#pragma pack(pop)
+
 #endif // DX11_CAPTURE_SHARED_H

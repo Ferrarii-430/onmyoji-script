@@ -38,4 +38,9 @@ std::wstring clickRequestEventName(DWORD pid)
     return makePidName(DX11_CLICK_REQUEST_EVENT_PREFIX, pid);
 }
 
+std::wstring entitySharedName(DWORD pid)
+{
+    return makePidName(DX11_ENTITY_SHARED_PREFIX, pid);
+}
+
 } // namespace game

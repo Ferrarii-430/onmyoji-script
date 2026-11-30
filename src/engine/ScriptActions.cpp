@@ -11,7 +11,8 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonObject>
-#include <QTemporaryFile>
+#include <QMutex>
+#include <QMutexLocker>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
@@ -26,6 +27,7 @@
 #include "src/vision/ImageIo.h"
 #include "src/vision/OcrEngine.h"
 #include "src/vision/TemplateMatcher.h"
+#include "src/vision/TemplateRef.h"
 
 namespace {
 
@@ -44,9 +46,26 @@ struct CachedTemplateWithMask {
 
 // 加载模板并提取灰度图 + Alpha 掩码（若模板为 PNG 透明图）。
 // 返回的 gray 可直接传给 findTemplate，mask 用于忽略透明区域。
+//
+// 两个注意点：
+// 1) 任何 QFileInfo 调用之前必须先校验路径。超长且含 '/' 的串（旧配置把
+//    内联图存成裸 base64）会让 QFileInfo::absoluteFilePath() 在 Qt6Core
+//    路径扫描里空指针崩溃（0xC0000005 @ Qt6Core.dll+0x22366d）。
+// 2) 缓存被多个会话的 worker 线程共用，QHash 的查找/插入/清零必须串行化，
+//    否则并发 clear() 会让另一个线程拿到已释放的桶。
 CachedTemplateWithMask loadTemplateWithMask(const QString& templatePath, bool& cacheHit)
 {
+    static QMutex cacheMutex;
     static QHash<QString, CachedTemplateWithMask> cache;
+
+    cacheHit = false;
+
+    QString invalidReason;
+    if (!vision::isValidTemplatePath(templatePath, &invalidReason)) {
+        Logger::log(QString("模板路径非法，已跳过加载: %1（%2）")
+                        .arg(vision::elideForLog(templatePath), invalidReason));
+        return CachedTemplateWithMask{};
+    }
 
     const QFileInfo fileInfo(templatePath);
     const QString canonicalPath = fileInfo.canonicalFilePath();
@@ -54,16 +73,18 @@ CachedTemplateWithMask loadTemplateWithMask(const QString& templatePath, bool& c
     const qint64 fileSize = fileInfo.size();
     const qint64 modifiedTime = fileInfo.lastModified().toMSecsSinceEpoch();
 
-    const auto cached = cache.constFind(cacheKey);
-    if (cached != cache.cend()
-        && cached->fileSize == fileSize
-        && cached->modifiedTime == modifiedTime
-        && !cached->gray.empty()) {
-        cacheHit = true;
-        return cached.value();
+    {
+        QMutexLocker locker(&cacheMutex);
+        const auto cached = cache.constFind(cacheKey);
+        if (cached != cache.cend()
+            && cached->fileSize == fileSize
+            && cached->modifiedTime == modifiedTime
+            && !cached->gray.empty()) {
+            cacheHit = true;
+            return cached.value();
+        }
     }
 
-    cacheHit = false;
     cv::Mat src = vision::imreadQt(templatePath, cv::IMREAD_UNCHANGED);
     if (src.empty()) {
         return CachedTemplateWithMask{};
@@ -75,18 +96,31 @@ CachedTemplateWithMask loadTemplateWithMask(const QString& templatePath, bool& c
         return CachedTemplateWithMask{};
     }
 
-    if (cache.size() >= 64 && !cache.contains(cacheKey)) {
-        cache.clear();
-    }
     CachedTemplateWithMask item{fileSize, modifiedTime, gray, mask};
-    cache.insert(cacheKey, item);
+    {
+        QMutexLocker locker(&cacheMutex);
+        if (cache.size() >= 64 && !cache.contains(cacheKey)) {
+            cache.clear();
+        }
+        cache.insert(cacheKey, item);
+    }
     return item;
 }
 
 // 加载彩色模板(BGR)并带缓存，供 HSV 颜色校验使用。
 cv::Mat loadTemplateColor(const QString& templatePath, bool& cacheHit)
 {
+    static QMutex cacheMutex;
     static QHash<QString, CachedTemplate> cache;
+
+    cacheHit = false;
+
+    QString invalidReason;
+    if (!vision::isValidTemplatePath(templatePath, &invalidReason)) {
+        Logger::log(QString("彩色模板路径非法，已跳过加载: %1（%2）")
+                        .arg(vision::elideForLog(templatePath), invalidReason));
+        return cv::Mat();
+    }
 
     const QFileInfo fileInfo(templatePath);
     const QString canonicalPath = fileInfo.canonicalFilePath();
@@ -94,25 +128,31 @@ cv::Mat loadTemplateColor(const QString& templatePath, bool& cacheHit)
     const qint64 fileSize = fileInfo.size();
     const qint64 modifiedTime = fileInfo.lastModified().toMSecsSinceEpoch();
 
-    const auto cached = cache.constFind(cacheKey);
-    if (cached != cache.cend()
-        && cached->fileSize == fileSize
-        && cached->modifiedTime == modifiedTime
-        && !cached->image.empty()) {
-        cacheHit = true;
-        return cached->image;
+    {
+        QMutexLocker locker(&cacheMutex);
+        const auto cached = cache.constFind(cacheKey);
+        if (cached != cache.cend()
+            && cached->fileSize == fileSize
+            && cached->modifiedTime == modifiedTime
+            && !cached->image.empty()) {
+            cacheHit = true;
+            return cached->image;
+        }
     }
 
-    cacheHit = false;
     cv::Mat image = vision::imreadQt(templatePath, cv::IMREAD_COLOR);
     if (image.empty()) {
         return image;
     }
 
-    if (cache.size() >= 64 && !cache.contains(cacheKey)) {
-        cache.clear();
+    CachedTemplate item{fileSize, modifiedTime, image};
+    {
+        QMutexLocker locker(&cacheMutex);
+        if (cache.size() >= 64 && !cache.contains(cacheKey)) {
+            cache.clear();
+        }
+        cache.insert(cacheKey, item);
     }
-    cache.insert(cacheKey, CachedTemplate{fileSize, modifiedTime, image});
     return image;
 }
 
@@ -463,38 +503,42 @@ QString ScriptActions::opencvRecognizesAndClickByBase64(const QString& base64, c
                                                         const bool skipCollaborationGuard)
 {
     if (base64.isEmpty()) {
-        return "错误: base64 图像数据为空";
+        Logger::log(QStringLiteral("内联模板图为空，判为失败"));
+        return QString();
     }
 
-    QByteArray imageData = QByteArray::fromBase64(base64.toUtf8());
-    if (imageData.isEmpty()) {
-        return "错误: base64 数据解码失败";
+    // 落盘成内容哈希命名的真实文件（而非 QTemporaryFile：固定文件名在多线程
+    // 并发时会互相覆盖，且作用域结束即删除，模板缓存永远命中不了）
+    const QString templatePath =
+        vision::materializeInlineImage(base64, AppPaths::instance().screenshotPath());
+    if (templatePath.isEmpty()) {
+        // 返回空（而非错误字符串）：上层用 isNull() 判定成功与否，
+        // 错误串会被当成结果图路径回显
+        Logger::log(QStringLiteral("内联模板图解码失败: %1")
+                        .arg(vision::elideForLog(base64, 48)));
+        return QString();
     }
 
-    QTemporaryFile tempFile;
-    tempFile.setFileTemplate("recognizes_template.png");
-    if (!tempFile.open()) {
-        return "错误: 无法创建临时文件";
-    }
-
-    if (tempFile.write(imageData) == -1) {
-        tempFile.close();
-        return "错误: 无法写入临时文件";
-    }
-    tempFile.close(); // 关闭文件以确保数据刷新
-
-    // 若提供了模板截取分辨率，写入临时侧载文件供 findTemplate 使用
+    // 若提供了模板截取分辨率，写入侧载文件供 findTemplate 使用
     if (captureSize.width > 0 && captureSize.height > 0) {
-        vision::saveTemplateCaptureSize(tempFile.fileName(), captureSize);
+        vision::saveTemplateCaptureSize(templatePath, captureSize);
     }
 
-    return opencvRecognizesAndClick(tempFile.fileName(), threshold, randomClick, colorCheck, exclude, skipCollaborationGuard);
+    return opencvRecognizesAndClick(templatePath, threshold, randomClick, colorCheck, exclude,
+                                    skipCollaborationGuard);
 }
 
 QString ScriptActions::opencvRecognizesAndClick(const QString& templPath, const double threshold, const bool randomClick,
                                                 const bool colorCheck, const ClickExclude& exclude,
                                                 const bool skipCollaborationGuard)
 {
+    // 旧配置可能把内联图存成裸 base64（无 data: 前缀）。运行期直接走内存解码，
+    // 绝不把它当路径交给 QFileInfo —— 那是 0xC0000005 的来源。
+    if (vision::looksLikeInlineImage(templPath)) {
+        return opencvRecognizesAndClickByBase64(templPath, threshold, randomClick, colorCheck,
+                                                cv::Size(), exclude, skipCollaborationGuard);
+    }
+
     QString result = opencvRecognizesAndClickImpl(templPath, threshold, randomClick, colorCheck, exclude);
     if (result.isEmpty() && m_collaborationGuardEnabled && !skipCollaborationGuard && cancelCollaborationPopup())
     {
@@ -515,6 +559,10 @@ QString ScriptActions::opencvRecognizesAndClickImpl(const QString& templPath, co
 
     //加载模板文件（同时提取 Alpha 掩码，透明区域不参与匹配）
     QString tempSavePath = resolveTemplatePath(templPath, AppPaths::instance().screenshotPath());
+    if (tempSavePath.isEmpty()) {
+        // resolveTemplatePath 已在内部记录拒绝原因（非法路径 / 内联图落盘失败）
+        return nullptr;
+    }
     bool templateCacheHit = false;
     const auto templWithMask = loadTemplateWithMask(tempSavePath, templateCacheHit);
     if (templWithMask.gray.empty()) {
@@ -606,6 +654,11 @@ std::vector<OpenCvMatch> ScriptActions::opencvFindAll(const QString& templPath, 
 
     // 加载模板（灰度 + Alpha 掩码）
     QString tempSavePath = resolveTemplatePath(templPath, AppPaths::instance().screenshotPath());
+    if (tempSavePath.isEmpty()) {
+        Logger::log(QStringLiteral("opencvFindAll: 模板路径非法或内联图落盘失败"));
+        saveResultAndShow(winImg);
+        return results;
+    }
     bool templateCacheHit = false;
     const auto templWithMask = loadTemplateWithMask(tempSavePath, templateCacheHit);
     if (templWithMask.gray.empty()) {
@@ -1454,9 +1507,33 @@ bool ScriptActions::clickDetectionByLabel(const QString& targetLabel, double thr
                                         skipCollaborationGuard).isEmpty();
 }
 
-// 智能路径处理：绝对路径直接使用，相对路径拼接基础路径
+// 智能路径处理：绝对路径直接使用，相对路径拼接基础路径。
+// 内联图先落盘，非法路径直接返回空（调用方按「模板不可用」处理）。
 QString ScriptActions::resolveTemplatePath(const QString& templatePath, const QString& basePath)
 {
+    if (templatePath.isEmpty()) {
+        Logger::log(QStringLiteral("模板路径为空，无法加载模板"));
+        return QString();
+    }
+
+    if (vision::looksLikeInlineImage(templatePath)) {
+        const QString materialized =
+            vision::materializeInlineImage(templatePath, AppPaths::instance().screenshotPath());
+        if (materialized.isEmpty()) {
+            Logger::log(QString("内联模板图落盘失败: %1")
+                            .arg(vision::elideForLog(templatePath, 48)));
+        }
+        return materialized;
+    }
+
+    // 校验必须在 QFileInfo 之前：超长/含非法字符的串会在 Qt 的路径归一化里崩
+    QString invalidReason;
+    if (!vision::isValidTemplatePath(templatePath, &invalidReason)) {
+        Logger::log(QString("模板路径非法，已拒绝加载: %1（%2）")
+                        .arg(vision::elideForLog(templatePath, 160), invalidReason));
+        return QString();
+    }
+
     QFileInfo fileInfo(templatePath);
     if (fileInfo.isAbsolute()) {
         return templatePath;

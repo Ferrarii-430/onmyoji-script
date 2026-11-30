@@ -10,7 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QPixmap>
+#include <QImage>
 #include <QSaveFile>
 #include <QString>
 
@@ -18,6 +18,7 @@
 #include "src/core/AppVersion.h"
 #include "src/core/Logger.h"
 #include "src/vision/TemplateMatcher.h"
+#include "src/vision/TemplateRef.h"
 
 // 线程局部的方案上下文（声明见 ProfileStore.h）。
 // 只在这里定义一份，各线程首次访问时各自构造。
@@ -118,6 +119,24 @@ bool removeConfigById(const QString &filePath, const QString &idToRemove)
 }
 
 
+// imagePath 只允许是文件路径。历史配置里可能残留内联 base64（旧实现保存
+// 失败时直接 return 留下的），这里统一规范成 data URI：运行期据此走内存
+// 解码，而不会把它当成 11 万字符的路径交给 QFileInfo（Qt6Core 崩溃点）。
+static QJsonValue normalizeImagePathField(const QJsonValue& value)
+{
+    if (!value.isString()) {
+        return value;
+    }
+    const QString s = value.toString();
+    if (!vision::looksLikeInlineImage(s)) {
+        return value;
+    }
+    Logger::log(QStringLiteral("步骤 imagePath 仍是内联图（%1 字符），已规范为 data URI；"
+                               "建议在编辑器里重新保存该步骤以落盘为 PNG")
+                    .arg(s.size()));
+    return QJsonValue(vision::normalizeImageRef(s));
+}
+
 // 往配置文件里追加一个对象 - 添加方案内容
 void addConfigToJsonFile(const QString &filePath, const QString &configId, const QJsonObject& json)
 {
@@ -141,7 +160,7 @@ void addConfigToJsonFile(const QString &filePath, const QString &configId, const
             newObj["ocrText"]    = safeValue(json, "ocrText");
             newObj["randomClick"]= safeValue(json, "randomClick");
             newObj["colorCheck"] = safeValue(json, "colorCheck");
-            newObj["imagePath"]  = safeValue(json, "image");
+            newObj["imagePath"]  = normalizeImagePathField(safeValue(json, "image"));
             newObj["captureWidth"]  = safeValue(json, "captureWidth");
             newObj["captureHeight"] = safeValue(json, "captureHeight");
             newObj["time"]       = safeValue(json, "time");
@@ -228,7 +247,7 @@ void updateConfigInJsonFile(const QString &filePath, const QString &configId, co
                     updatedStep["ocrText"]    = safeValue(json, "ocrText");
                     updatedStep["randomClick"]= safeValue(json, "randomClick");
                     updatedStep["colorCheck"] = safeValue(json, "colorCheck");
-                    updatedStep["imagePath"]  = safeValue(json, "image");
+                    updatedStep["imagePath"]  = normalizeImagePathField(safeValue(json, "image"));
                     updatedStep["captureWidth"]  = safeValue(json, "captureWidth");
                     updatedStep["captureHeight"] = safeValue(json, "captureHeight");
                     updatedStep["time"]       = safeValue(json, "time");
@@ -603,47 +622,68 @@ QJsonValue safeValue(const QJsonObject &obj, const QString &key) {
     return val;
 }
 
+// 把步骤 JSON 里的 image（内联图或旧版裸 base64）落盘成 <stepsId>.png，
+// 并把 image 字段改写为文件名。
+//
+// 关键约束：无论如何都不能让 base64 留在 image 字段里。旧实现在解码/保存
+// 失败时直接 return，image 仍是 11 万字符的 base64，随后被写成 imagePath，
+// 运行期 QFileInfo::absoluteFilePath() 会崩在 Qt6Core（0xC0000005）。
+// 现在的策略是「失败即清空」：宁可在编辑器里提示重新截图，也不能让坏数据
+// 进入执行链路。
 void saveBase64ImageToFile(QJsonObject &data) {
-    QString base64 = data.value("image").toString();
+    const QString image = data.value("image").toString();
     QString stepsId = data.value("stepsId").toString();
 
-    if (base64.isEmpty() || stepsId.isEmpty()) {
+    if (image.isEmpty() || stepsId.isEmpty()) {
         qWarning() << "image 或 stepsId 为空，无法保存";
         return;
     }
 
-    // 1. 解码 Base64
-    QByteArray bytes = QByteArray::fromBase64(base64.toLatin1());
-
-    // 2. 转 QPixmap
-    QPixmap pix;
-    if (!pix.loadFromData(bytes, "PNG")) {
-        qWarning() << "Base64 解码失败";
+    // stepsId 直接参与文件名，剔除路径分隔符/穿越，避免写出目录外
+    stepsId.remove(QLatin1Char('/')).remove(QLatin1Char('\\')).remove(QStringLiteral(".."));
+    if (stepsId.isEmpty()) {
+        qWarning() << "stepsId 非法，无法保存模板图片";
+        data["image"] = QJsonValue::Null;
         return;
     }
 
-    // 3. 确定目录（统一走 AppPaths：带 8.3 短路径转换）
-    QString dirPath = AppPaths::instance().screenshotPath();
-    QDir dir;
-    if (!dir.exists(dirPath)) {
-        if (!dir.mkpath(dirPath)) {
-            qWarning() << "创建目录失败：" << dirPath;
-            return;
-        }
+    // 已经是落盘后的文件名/绝对路径，无需重复解码
+    if (!vision::looksLikeInlineImage(image)) {
+        return;
     }
 
-    // 4. 图片保存路径（dirPath 已带尾部斜杠）
-    QString filePath = dirPath + stepsId + ".png";
-    if (!pix.save(filePath, "PNG")) {
-        qWarning() << "图片保存失败：" << filePath;
+    // 1. 解码（data URI 与裸 base64 都支持，且必须是可识别的图片）
+    const QByteArray bytes = vision::decodeInlineImage(image);
+    QImage img;
+    if (bytes.isEmpty() || !img.loadFromData(bytes)) {
+        Logger::log(QStringLiteral("模板图片解码失败（%1 字节），已清空该步骤的 image，"
+                                   "请重新截图后保存")
+                        .arg(bytes.size()));
+        data["image"] = QJsonValue::Null;
+        return;
+    }
+
+    // 2. 确定目录（统一走 AppPaths：带 8.3 短路径转换）
+    const QString dirPath = AppPaths::instance().screenshotPath();
+    if (!QDir().mkpath(dirPath)) {
+        Logger::log(QStringLiteral("创建模板目录失败：%1，已清空该步骤的 image").arg(dirPath));
+        data["image"] = QJsonValue::Null;
+        return;
+    }
+
+    // 3. 图片保存路径（dirPath 已带尾部斜杠）
+    const QString filePath = dirPath + stepsId + QStringLiteral(".png");
+    if (!img.save(filePath, "PNG")) {
+        Logger::log(QStringLiteral("模板图片保存失败：%1，已清空该步骤的 image").arg(filePath));
+        data["image"] = QJsonValue::Null;
         return;
     }
 
     qDebug() << "图片保存成功：" << filePath;
 
-    // 5. 保存模板截取分辨率侧载（供后续按模板原生分辨率匹配）
-    int captureWidth = data.value("captureWidth").toInt(0);
-    int captureHeight = data.value("captureHeight").toInt(0);
+    // 4. 保存模板截取分辨率侧载（供后续按模板原生分辨率匹配）
+    const int captureWidth = data.value("captureWidth").toInt(0);
+    const int captureHeight = data.value("captureHeight").toInt(0);
     if (captureWidth > 0 && captureHeight > 0) {
         vision::saveTemplateCaptureSize(filePath, cv::Size(captureWidth, captureHeight));
         Logger::log(QString("已保存模板侧载分辨率: %1x%2 -> %3.json")
@@ -653,9 +693,8 @@ void saveBase64ImageToFile(QJsonObject &data) {
                     .arg(captureWidth).arg(captureHeight));
     }
 
-    // 6. 写回路径到 JSON
-    // data["image"] = filePath;
-    data["image"] = stepsId + ".png";
+    // 5. 写回文件名到 JSON（imagePath 只允许是路径，不允许是内联数据）
+    data["image"] = stepsId + QStringLiteral(".png");
 }
 
 QString cleanString(const QString &s) {
@@ -695,9 +734,13 @@ bool removeConfigById(const QString &filePath, const QString &configId, const QS
                     // 找到对应的stepsId，获取 imagePath
                     if (stepsObj.contains("imagePath") && !stepsObj["imagePath"].isNull()) {
                         imagePathToDelete = stepsObj["imagePath"].toString();
-                        QString savePath = AppPaths::instance().screenshotPath() + imagePathToDelete;
-                        // 删除图片文件
-                        if (!imagePathToDelete.isEmpty()) {
+                        // 只处理合法文件路径：历史配置里可能是内联 base64，
+                        // 拼出来的「路径」毫无意义，也不该拿去做文件操作
+                        QString invalidReason;
+                        if (!imagePathToDelete.isEmpty()
+                            && vision::isValidTemplatePath(imagePathToDelete, &invalidReason)) {
+                            QString savePath =
+                                AppPaths::instance().screenshotPath() + imagePathToDelete;
                             QFile imageFile(savePath);
                             if (imageFile.exists()) {
                                 if (imageFile.remove()) {
@@ -708,6 +751,9 @@ bool removeConfigById(const QString &filePath, const QString &configId, const QS
                             } else {
                                 Logger::log("图片文件不存在: " + savePath);
                             }
+                        } else if (!imagePathToDelete.isEmpty()) {
+                            Logger::log(QStringLiteral("步骤图片不是文件路径，跳过删除（%1）")
+                                            .arg(invalidReason));
                         }
                     }
 

@@ -16,6 +16,7 @@
 #include "src/engine/scenarios/ScenarioRegistry.h"
 #include "src/game/GameWindow.h"
 #include "src/game/capture/CaptureService.h"
+#include "src/vision/TemplateRef.h"
 
 thread_local TaskRunner* TaskRunner::t_current = nullptr;
 std::atomic<int> TaskRunner::s_activeTasks{0};
@@ -357,6 +358,9 @@ QString TaskRunner::executeStep(const QJsonObject& step)
                 const double score = step["score"].toDouble();
                 const bool randomClick = step["randomClick"].toBool();
                 const bool colorCheck = step["colorCheck"].toBool(false);
+                // 模板截取时的游戏窗口分辨率，旧配置缺省为 0（按默认基准匹配）
+                const cv::Size captureSize(step["captureWidth"].toInt(0),
+                                           step["captureHeight"].toInt(0));
                 // 边框排除比例，旧配置无该字段时默认全 0（不排除）
                 const ClickExclude exclude{
                     step["excludeLeft"].toDouble(0.0),
@@ -364,6 +368,21 @@ QString TaskRunner::executeStep(const QJsonObject& step)
                     step["excludeTop"].toDouble(0.0),
                     step["excludeBottom"].toDouble(0.0)
                 };
+                if (imagePath.isEmpty()) {
+                    Logger::log(QStringLiteral("OpenCV步骤缺少 imagePath，判为失败"));
+                    break;
+                }
+                if (vision::looksLikeInlineImage(imagePath)) {
+                    // 步骤里直接存了内联图（旧配置无 data: 前缀）：走内存解码，
+                    // 不能当成文件路径交给 QFileInfo（会崩在 Qt6Core 路径扫描）
+                    Logger::log(QStringLiteral("OpenCV步骤 imagePath 为内联图（%1 字符），按内存解码处理")
+                                    .arg(imagePath.size()));
+                    savePath = recognizeWithRetry([&]() {
+                        return actions.opencvRecognizesAndClickByBase64(
+                            imagePath, score, randomClick, colorCheck, captureSize, exclude);
+                    });
+                    break;
+                }
                 savePath = recognizeWithRetry([&]() {
                     return actions.opencvRecognizesAndClick(imagePath, score, randomClick, colorCheck, exclude);
                 });

@@ -707,5 +707,28 @@
         "type": "SYSTEM_GUESS_COLLECT"
       }
     ]
+  },
+  {
+    "id": "B7E4D001-88A2-4C11-9F03-GHOSTWALKSCAN",
+    "name": "系统方案-百鬼夜行扫描",
+    "visible": true,
+    "type": "system",
+    "tip": "百鬼夜行内存扫描（需先注入 dx11_hook DLL）。持续监听夜行回合，采集屏幕上全部式神的实时位置/速度/参考ID，每轮结束输出汇总表。监听轮数 = 任务循环次数（循环 0 = 持续监听）。无截图识别环节，数据来自注入 DLL 的进程内差分扫描。",
+    "steps": [
+      {
+        "identifyErrorHandle": "next",
+        "imagePath": null,
+        "jumpStepsId": null,
+        "ocrText": null,
+        "offsetTime": null,
+        "randomClick": true,
+        "randomWait": null,
+        "score": 0.55,
+        "stepsId": "B7E4D002-b290-9645-5876-58995gw001",
+        "taskName": "百鬼夜行扫描",
+        "time": null,
+        "type": "SYSTEM_GHOSTWALK_SCAN"
+      }
+    ]
   }
 ]

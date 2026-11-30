@@ -31,6 +31,7 @@ std::wstring captureRequestEventName(DWORD pid);
 std::wstring captureReadyEventName(DWORD pid);
 std::wstring clickSharedName(DWORD pid);
 std::wstring clickRequestEventName(DWORD pid);
+std::wstring entitySharedName(DWORD pid);
 
 } // namespace game
 

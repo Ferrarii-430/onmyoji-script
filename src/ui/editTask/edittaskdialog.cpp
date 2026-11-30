@@ -14,6 +14,7 @@
 #include "src/core/SettingManager.h"
 #include "src/engine/ScriptActions.h"
 #include "src/game/GameWindow.h"
+#include "src/vision/TemplateRef.h"
 #include "src/ui/typeOpenCVForm/typeopencvform.h"
 #include "src/ui/waitForm/waitform.h"
 #include "ui_EditTaskDialog.h"
@@ -150,28 +151,14 @@ EditTaskDialog::~EditTaskDialog() {
 }
 
 
+// 是否为内联图片（data:image/...;base64, 或裸 base64）。
+//
+// 旧实现用 QByteArray::fromBase64 是否解出非空字节来判断，而 Qt 的宽松解码
+// 会跳过非法字符，导致 "xxx.png"、"abc" 这类普通字符串也返回 true ——
+// 文件路径被误当成 base64 送进解码流程。现在改为严格判定：
+// 前缀形态 + 纯 base64 字符集 + 解码后必须是已知图片魔数。
 bool isBase64(const QString &str) {
-    if (str.isEmpty()) {
-        return false;
-    }
-
-    QByteArray data;
-    // 检查是否是数据 URI（以 "data:image/" 开头）
-    if (str.startsWith("data:image/")) {
-        // 查找 "base64," 部分（不区分大小写）
-        QString lowerStr = str.toLower();
-        int index = lowerStr.indexOf("base64,");
-        if (index == -1) {
-            return false; // 没有找到 "base64,"，不是有效的 base64 数据 URI
-        }
-        data = str.mid(index + 7).toUtf8(); // 提取 "base64," 之后的部分
-    } else {
-        data = str.toUtf8(); // 直接处理为纯 base64 字符串
-    }
-
-    // 尝试解码 base64
-    QByteArray decoded = QByteArray::fromBase64(data, QByteArray::Base64Encoding);
-    return !decoded.isEmpty(); // 解码成功则为 base64
+    return vision::looksLikeInlineImage(str);
 }
 
 void EditTaskDialog::onTestButtonClick()

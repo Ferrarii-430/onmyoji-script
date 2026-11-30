@@ -80,14 +80,14 @@ cv::Mat captureGameWindow()
         Logger::log(QString("无法识别鼠标控制模式，默认使用DirectX截图"));
     }
 
-    auto doCapture = [&]() -> bool {
+    auto doCapture = [&](cv::Mat& out) -> bool {
         if (usePrintWindow) {
-            return captureByPrintWindow(window.handle(), winImg);
+            return captureByPrintWindow(window.handle(), out);
         }
-        return captureByDllInjection(window.processId(), winImg);
+        return captureByDllInjection(window.processId(), out);
     };
 
-    hasWinImg = doCapture();
+    hasWinImg = doCapture(winImg);
 
     // 首次启动时 Unity 可能未处理窗口尺寸变化，swap chain 仍是旧的小尺寸
     // 此时按真实捕获尺寸强制调整窗口并重试一次，避免第一次任务启动识别失败。
@@ -96,7 +96,17 @@ cv::Mat captureGameWindow()
                     .arg(winImg.cols).arg(winImg.rows).arg(kMinCaptureWidth));
         window.setLastCaptureSize(winImg.size());
         window.ensureMinWidthForCapture(kMinCaptureWidth);
-        hasWinImg = doCapture();
+
+        // 重试必须写进独立的 Mat：直接复用 winImg 时，若重试失败且没有重新
+        // 赋值，旧帧会原样返回给调用方，表现为「截图失败却拿到上一帧画面」。
+        cv::Mat retryImg;
+        if (doCapture(retryImg) && !retryImg.empty()) {
+            winImg = std::move(retryImg);
+        } else {
+            winImg.release();
+            hasWinImg = false;
+            Logger::log(QString("调整窗口后重试截图仍失败，丢弃上一帧，避免用旧画面继续识别"));
+        }
     }
 
     if (!hasWinImg)

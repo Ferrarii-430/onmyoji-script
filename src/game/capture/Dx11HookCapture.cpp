@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
@@ -145,6 +146,14 @@ uint32_t readDx11SharedSequence(DWORD pid)
         return 0;
     }
 
+    // 头部也要先确认映射区至少有一个 header 那么大：section 由 DLL 创建，
+    // 版本不一致时可能比本端结构体小，直接解引用会读越界
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(g_channel.view, &mbi, sizeof(mbi)) == 0
+        || mbi.RegionSize < sizeof(Dx11CaptureShared)) {
+        return 0;
+    }
+
     const Dx11CaptureShared* hdr = static_cast<const Dx11CaptureShared*>(g_channel.view);
     if (hdr->magic == DX11_SHARED_MAGIC && hdr->version == DX11_SHARED_VERSION) {
         return hdr->sequence;
@@ -152,9 +161,64 @@ uint32_t readDx11SharedSequence(DWORD pid)
     return 0;
 }
 
-// 从 DLL 写入的共享内存中直接读取最新一帧（BGRA），转换为 BGR 的 cv::Mat。
-// 无需 PNG 落盘/解码中转。
-bool readDx11SharedCapture(DWORD pid, cv::Mat& outImg)
+// 单帧最大边长：超过即认为头部被写坏（正常游戏窗口不会到 16K）
+constexpr uint32_t kMaxCaptureDimension = 16384;
+
+// 头部自洽性校验，capacity 为映射区实际可读字节数。
+// dataSize 必须等于 width*height*4（64 位运算，避免 uint32 溢出绕过校验），
+// 且 header + 像素总长不能超过映射区容量 —— 旧实现只比算式，DLL 若写入
+// 一个大于实际 section 的 width/height，读取端会跨映射区读，直接 AV。
+bool validateSharedHeader(const Dx11CaptureShared* hdr, size_t capacity)
+{
+    if (!(hdr->magic == DX11_SHARED_MAGIC && hdr->version == DX11_SHARED_VERSION)) {
+        qWarning() << "截图共享内存头部无效 (magic/version 不匹配)";
+        return false;
+    }
+    if (hdr->status != 0 || hdr->channels != 4) {
+        qWarning() << "截图共享内存头部无效 (status/channels 不匹配)";
+        return false;
+    }
+    const uint64_t width = hdr->width;
+    const uint64_t height = hdr->height;
+    if (width == 0 || height == 0
+        || width > kMaxCaptureDimension || height > kMaxCaptureDimension) {
+        qWarning() << "截图共享内存尺寸非法:" << width << "x" << height;
+        return false;
+    }
+    const uint64_t expected = width * height * 4;
+    if (expected != static_cast<uint64_t>(hdr->dataSize)) {
+        qWarning() << "截图共享内存 dataSize 与尺寸不符: dataSize=" << hdr->dataSize
+                   << " 期望=" << expected;
+        return false;
+    }
+    const uint64_t required = sizeof(Dx11CaptureShared) + expected;
+    if (required > static_cast<uint64_t>(capacity)) {
+        qWarning() << "截图共享内存容量不足: 需要" << required << "字节，实际映射"
+                   << static_cast<qulonglong>(capacity) << "字节";
+        return false;
+    }
+    return true;
+}
+
+// 把共享内存里的一帧转成 BGR 的 cv::Mat。
+// DLL 把后备缓冲区的原始字节直接写入共享内存，不做通道交换；
+// onmyoji 的后备缓冲区格式为 DXGI_FORMAT_R8G8B8A8_UNORM（日志中“格式=28”），
+// 内存字节序为 R,G,B,A —— 必须按 RGBA 解析，否则红蓝颠倒。
+bool convertSharedFrame(const Dx11CaptureShared* hdr, const void* view, cv::Mat& outImg)
+{
+    const uchar* pixels = static_cast<const uchar*>(view) + sizeof(Dx11CaptureShared);
+    const cv::Mat rgba(static_cast<int>(hdr->height), static_cast<int>(hdr->width),
+                       CV_8UC4, const_cast<uchar*>(pixels));
+    // cvtColor 会分配新内存，outImg 不再引用共享内存
+    cv::cvtColor(rgba, outImg, cv::COLOR_RGBA2BGR);
+    return !outImg.empty();
+}
+
+// 读取一帧。requireNew 为 true 时，序号与 prevSeq 相同即判为旧帧返回 false
+// （截图重试失败时不能把上一帧当成新截图交出去）。
+// 读取前后各取一次序号：期间序号变化说明 DLL 正在写下一帧，本帧可能撕裂，
+// 重读一次；连续撕裂则丢弃。
+bool readSharedFrame(DWORD pid, uint32_t prevSeq, bool requireNew, cv::Mat& outImg)
 {
     if (!ensureSharedCaptureView(pid)) {
         const DWORD err = GetLastError();
@@ -173,25 +237,40 @@ bool readDx11SharedCapture(DWORD pid, cv::Mat& outImg)
         return false;
     }
 
-    const Dx11CaptureShared* hdr = static_cast<const Dx11CaptureShared*>(g_channel.view);
-    if (!(hdr->magic == DX11_SHARED_MAGIC && hdr->version == DX11_SHARED_VERSION &&
-          hdr->status == 0 && hdr->channels == 4 &&
-          hdr->width > 0 && hdr->height > 0 &&
-          hdr->dataSize == hdr->width * hdr->height * 4)) {
-        qWarning() << "截图共享内存头部无效 (magic/version/status 不匹配)";
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(g_channel.view, &mbi, sizeof(mbi)) == 0
+        || mbi.RegionSize < sizeof(Dx11CaptureShared)) {
+        qWarning() << "截图共享内存映射区小于协议头，疑似 DLL 版本不匹配";
         return false;
     }
+    const size_t capacity = static_cast<size_t>(mbi.RegionSize);
 
-    // DLL 把后备缓冲区的原始字节直接写入共享内存，不做通道交换。
-    // onmyoji 的后备缓冲区格式为 DXGI_FORMAT_R8G8B8A8_UNORM（日志中“格式=28”），
-    // 内存字节序为 R,G,B,A —— 因此必须按 RGBA 解析。此前误用 BGRA2BGR 会把
-    // R/B 通道对调，导致读到的图像红蓝颠倒（与 DLL 侧 PNG 落盘表现一致）。
-    const uchar* pixels = static_cast<const uchar*>(g_channel.view) + sizeof(Dx11CaptureShared);
-    const cv::Mat rgba(static_cast<int>(hdr->height), static_cast<int>(hdr->width),
-                       CV_8UC4, const_cast<uchar*>(pixels));
-    // cvtColor 会分配新内存，outImg 不再引用共享内存
-    cv::cvtColor(rgba, outImg, cv::COLOR_RGBA2BGR);
-    return !outImg.empty();
+    const Dx11CaptureShared* hdr = static_cast<const Dx11CaptureShared*>(g_channel.view);
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        const uint32_t seqBefore = hdr->sequence;
+        if (requireNew && seqBefore == prevSeq) {
+            return false;
+        }
+        if (!validateSharedHeader(hdr, capacity)) {
+            return false;
+        }
+        if (!convertSharedFrame(hdr, g_channel.view, outImg)) {
+            return false;
+        }
+        if (hdr->sequence == seqBefore) {
+            return true;
+        }
+        // 读取期间 DLL 又写入了一帧：重读，避免返回半帧
+    }
+    qWarning() << "共享内存画面在读取期间持续变化（撕裂），本帧丢弃";
+    return false;
+}
+
+// 只在共享内存序号前进时才读取（否则视为没有新帧）。
+// 所有截图路径都走这一版：宁可报失败，也不能把上一帧当成本次截图。
+bool readDx11SharedCaptureIfNew(DWORD pid, uint32_t prevSeq, cv::Mat& outImg)
+{
+    return readSharedFrame(pid, prevSeq, true, outImg);
 }
 
 // 检查 remote_capture_call.exe 与 hook DLL 是否就绪
@@ -297,7 +376,8 @@ bool captureViaEvent(DWORD pid, cv::Mat& winImg)
         return false;
     }
 
-    return readDx11SharedCapture(pid, winImg);
+    // 再按序号二次确认：等待期间可能又有新帧，只要不是 prevSeq 就是新画面
+    return readDx11SharedCaptureIfNew(pid, prevSeq, winImg);
 }
 
 // 检查 DLL 的跨进程点击事件是否存在（即 DLL 是否已注入且支持点击快速路径）
@@ -463,6 +543,8 @@ bool captureByDllInjection(const QString& targetPid, cv::Mat& winImg)
               << capturePathArg;
 
     process.start(remoteCaptureExe, arguments);
+    // 记录启动时刻，用于判断 PNG 回退读到的是本次截图还是上一次残留的文件
+    const QDateTime captureStartedAt = QDateTime::currentDateTime();
 
     // 首次注入需依次等待 LoadLibrary 远程线程、模块出现、CaptureFrame 等待渲染
     // 线程出帧，最坏情况可达 ~13 秒；3 秒过短会在首次注入时误判超时并杀死注入器。
@@ -504,11 +586,12 @@ bool captureByDllInjection(const QString& targetPid, cv::Mat& winImg)
         QThread::msleep(2);
     }
 
-    if (readDx11SharedCapture(pid, winImg)) {
+    if (readDx11SharedCaptureIfNew(pid, prevSeq, winImg)) {
         qDebug() << QString("截图成功(共享内存)，图像尺寸: %1 x %2  通道数: %3")
                         .arg(winImg.cols).arg(winImg.rows).arg(winImg.channels());
         return true;
     }
+    qWarning() << "共享内存序号未前进，本次没有拿到新帧（拒绝返回上一帧画面）";
 
     // 注入器报告截图成功(退出码 0)，但共享内存始终打不开——这几乎必然是注入的
     // libdx11_hook.dll 是不含共享内存写入功能的旧版本(共享内存于 dx11-hook 的
@@ -521,14 +604,22 @@ bool captureByDllInjection(const QString& targetPid, cv::Mat& winImg)
     }
 
     // 回退：共享内存不可用时，若开启了持久化则尝试读取 PNG 文件。
+    // 必须校验文件时间戳：DLL 未写新帧时，上一次运行留下的同名 PNG 还在，
+    // 直接读会把旧画面当成新截图（识别到早已消失的按钮）。
     if (persist && QFile::exists(DX11_CAPTURE_PATH)) {
-        winImg = vision::imreadQt(DX11_CAPTURE_PATH);
-        if (!winImg.empty()) {
-            qDebug() << QString("截图成功(文件回退)，图像尺寸: %1 x %2  通道数: %3")
-                            .arg(winImg.cols).arg(winImg.rows).arg(winImg.channels());
-            return true;
+        const QFileInfo captureFile(DX11_CAPTURE_PATH);
+        if (captureFile.lastModified() < captureStartedAt.addSecs(-2)) {
+            qWarning() << "截图文件早于本次截图请求，判定为残留旧文件并忽略:"
+                       << DX11_CAPTURE_PATH << "mtime=" << captureFile.lastModified();
+        } else {
+            winImg = vision::imreadQt(DX11_CAPTURE_PATH);
+            if (!winImg.empty()) {
+                qDebug() << QString("截图成功(文件回退)，图像尺寸: %1 x %2  通道数: %3")
+                                .arg(winImg.cols).arg(winImg.rows).arg(winImg.channels());
+                return true;
+            }
+            qWarning() << "无法读取截图文件:" << DX11_CAPTURE_PATH;
         }
-        qWarning() << "无法读取截图文件:" << DX11_CAPTURE_PATH;
     }
 
     Logger::log(QString("截图失败：共享内存与文件均不可用"));
