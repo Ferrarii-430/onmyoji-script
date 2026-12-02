@@ -2,8 +2,12 @@
 
 #include "ScenarioRegistry.h"
 
+#include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QString>
 #include <QtGlobal>
 #include <algorithm>
@@ -20,8 +24,30 @@ using core::waitWithEventProcessing;
 namespace scenarios {
 
 namespace {
+    // 式神 id → 名字（src/resource/shishen.json，278 条，进程内只读一次）
+    static QHash<uint32_t, QString> heroNames()
+    {
+        static const QHash<uint32_t, QString> table = []() {
+            QHash<uint32_t, QString> m;
+            QFile f(QCoreApplication::applicationDirPath()
+                    + QStringLiteral("/src/resource/shishen.json"));
+            if (!f.open(QIODevice::ReadOnly)) {
+                return m;
+            }
+            const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+            for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
+                const QString name = it.value().toObject().value(QStringLiteral("name")).toString();
+                if (!name.isEmpty()) {
+                    m.insert(it.key().toUInt(), name);
+                }
+            }
+            return m;
+        }();
+        return table;
+    }
+
     constexpr int kWaitRoundStartMs = 120000;  // 等待回合开始上限
-    constexpr int kCollectRoundMs   = 180000;  // 收集阶段上限
+    constexpr int kCollectRoundMs   = 8000;    // 收集阶段上限（名单一次即完整，短采后即汇总）
     constexpr int kEmptyEndStreak   = 2;       // 连续空帧判回合结束
 }
 
@@ -117,6 +143,7 @@ bool executeGhostWalkScan()
         Dx11EntityScanner::Snapshot s;
         if (scanner.poll(s)) {
             ++frames;
+            if (frames >= 5) return false;   // 名单已完整，5 帧足够确认
             if (s.entities.isEmpty()) {
                 // 连续空帧 = 回合结束
                 if (++emptyStreak >= kEmptyEndStreak) return false;
@@ -139,16 +166,46 @@ bool executeGhostWalkScan()
 
     Logger::log(QString("百鬼夜行扫描: 回合结束, 帧 %1, 实体 %2")
         .arg(frames).arg(roster.size()));
+
+    // 名单一次性完整（DLL 侧读的是本局 FairGhostList），直接按序输出
+    const auto names = heroNames();
+    auto label = [&names](uint32_t id) {
+        const QString n = names.value(id);
+        return n.isEmpty() ? QString::number(id)
+                           : QStringLiteral("%1(%2)").arg(id).arg(n);
+    };
+    QString idLine;
     for (const auto& e : roster) {
-        QString tag = e.heroId
-            ? QString("hero=%1").arg(e.heroId) : QString("hero=?");
-        Logger::log(QString("  x=%1 y=%2 vx=%3 obs=%4 %5 (addr=0x%6)")
-            .arg(e.x, 0, 'f', 1)
-            .arg(e.y, 0, 'f', 1)
-            .arg(e.vx, 0, 'f', 2)
-            .arg(e.obs)
-            .arg(tag)
-            .arg(e.addr, 0, 16));
+        if (!e.heroId) continue;
+        idLine += label(e.heroId) + QStringLiteral(",");
+    }
+    if (!idLine.isEmpty()) {
+        idLine.chop(1);
+        Logger::log(QString("百鬼夜行扫描: 名单(%1): %2").arg(roster.size()).arg(idLine));
+    }
+
+    // 押注状态：豆子数 + 3 选 1 候选 + 当前选择
+    // GhostList 在游戏里是从右往左存的（界面显示 404,208,401 对应存储 401,208,404），
+    // 这里统一反转成界面顺序，chooseIndex 也跟着按界面 0 基解释。
+    const auto s2 = scanner.readCurrent();
+    QString optLine;
+    const int optN = s2.options.size();
+    for (int i = optN - 1; i >= 0; --i) {
+        if (s2.options[i]) optLine += label(s2.options[i]) + QStringLiteral(",");
+    }
+    if (!optLine.isEmpty()) {
+        optLine.chop(1);
+        QString picked = QStringLiteral("?");
+        if (s2.chooseIndex < static_cast<uint32_t>(optN)) {
+            const uint32_t id = s2.options[optN - 1 - s2.chooseIndex];
+            picked = label(id);
+        }
+        Logger::log(QString("百鬼夜行扫描: 豆子=%1 选择=%2(第%3个) 候选=%4 选中=%5")
+            .arg(s2.beanNum)
+            .arg(s2.chooseIndex)
+            .arg(s2.chooseIndex + 1)
+            .arg(optLine)
+            .arg(picked));
     }
 
     // heroId 投票 top（参考：多数派归属，常量污染者会被多地址稀释）

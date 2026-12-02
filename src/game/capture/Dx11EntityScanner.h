@@ -33,6 +33,9 @@ public:
         uint32_t status = 1;     // DLL 侧状态：0 = 本帧有有效数据，非 0 = 无
         uint32_t scanMs = 0;
         uint32_t trackTotal = 0;
+        uint32_t beanNum = 0;      // 豆子数
+        uint32_t chooseIndex = 0;  // 押注选择（0 基）
+        QVector<uint32_t> options; // 3 选 1 候选
         QVector<Entity> entities;
     };
 

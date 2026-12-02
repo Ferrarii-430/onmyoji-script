@@ -81,6 +81,12 @@ Dx11EntityScanner::Snapshot Dx11EntityScanner::readCurrent()
         snap.status = frame.status;
         snap.scanMs = frame.scanMs;
         snap.trackTotal = frame.trackTotal;
+        snap.beanNum = frame.beanNum;
+        snap.chooseIndex = frame.chooseIndex;
+        snap.options.clear();
+        for (uint32_t i = 0; i < frame.optionCount && i < 4; ++i) {
+            snap.options.push_back(frame.optionIds[i]);
+        }
         if (frame.status == 0 && frame.magic == DX11_ENTITY_MAGIC) {
             const uint32_t count = qMin(frame.entityCount,
                 uint32_t(DX11_ENTITY_CAPACITY));

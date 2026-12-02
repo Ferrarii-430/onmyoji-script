@@ -106,10 +106,14 @@ struct Dx11EntitySample {
 struct Dx11EntityShared {
     uint32_t magic;        // DX11_ENTITY_MAGIC
     uint32_t version;      // DX11_ENTITY_VERSION
-    uint32_t sequence;     // 每轮成功扫描自增（读端据此判断新帧）
+    uint32_t sequence;     // 每轮刷新自增（读端据此判断新帧）
     uint32_t status;       // 0 = 有有效数据
     uint32_t entityCount;  // 本帧有效实体数
-    uint32_t trackTotal;   // 累计轨迹数
+    uint32_t trackTotal;   // 名单总数（FairGhostList 长度）
+    uint32_t beanNum;      // 豆子数
+    uint32_t chooseIndex;  // 押注选择（0 基）
+    uint32_t optionCount;  // 3 选 1 候选数
+    uint32_t optionIds[4]; // 候选 id
     uint32_t scanMs;       // 本轮扫描耗时（毫秒）
     uint32_t reserved;
     Dx11EntitySample entities[DX11_ENTITY_CAPACITY];
