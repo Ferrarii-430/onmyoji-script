@@ -145,6 +145,8 @@ add_executable(qtTest WIN32
         src/ui/main/mainwindow.h
         src/ui/session/sessionwidget.cpp
         src/ui/session/sessionwidget.h
+        src/ui/widgets/ShikigamiPickerDialog.cpp
+        src/ui/widgets/ShikigamiPickerDialog.h
         src/ui/session/sessionwidget.ui
         src/ui/editTask/edittaskdialog.cpp
         src/ui/editTask/edittaskdialog.h

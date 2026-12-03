@@ -5,6 +5,8 @@
 // You may need to build the project (run Qt uic code generator) to get "ui_sessionwidget.h" resolved
 
 #include "sessionwidget.h"
+
+#include "src/ui/widgets/ShikigamiPickerDialog.h"
 #include "src/core/Logger.h"
 #include <opencv2/opencv.hpp>
 #include "ui_sessionwidget.h"
@@ -731,6 +733,26 @@ void sessionwidget::onItemClicked(QListWidgetItem *item) {
     refreshSelectedProgrammeContent();
 }
 
+// 式神 id → 名称（shishen.json，进程内只读一次），用于优先列表的显示
+static QString shishenLabel(const QString& id)
+{
+    static const QHash<QString, QString> table = []() {
+        QHash<QString, QString> m;
+        QFile f(QCoreApplication::applicationDirPath()
+                + QStringLiteral("/src/resource/shishen.json"));
+        if (!f.open(QIODevice::ReadOnly)) return m;
+        const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+        for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
+            const QString name = it.value().toObject()
+                                     .value(QStringLiteral("name")).toString();
+            if (!name.isEmpty()) m.insert(it.key(), name);
+        }
+        return m;
+    }();
+    const QString n = table.value(id);
+    return n.isEmpty() ? id : QStringLiteral("%1(%2)").arg(id, n);
+}
+
 // 按系统方案的 systemConfig 描述动态生成可编辑表单。
 // 控件变更只记在本标签页的覆盖值里（随 windows.json 持久化），不写 config.json：
 // 同一方案被多个标签页共用时，各实例的运行参数互不覆盖
@@ -932,6 +954,57 @@ void sessionwidget::showSystemConfigForm(const QString &configId)
             connect(combo, &QComboBox::currentTextChanged, this,
                     [=](const QString &v) { saveSystemConfigOverride(configId, key, v); });
             fieldLayout->addWidget(combo);
+        } else if (control == "shikigamiPriority") {
+            // 优先式神：点击弹窗选择（左侧全量+搜索，右侧拖拽排序）
+            auto* row = new QWidget(fieldWidget);
+            auto* rowLayout = new QHBoxLayout(row);
+            rowLayout->setContentsMargins(0, 0, 0, 0);
+            rowLayout->setSpacing(6);
+
+            auto* summary = new QLabel(row);
+            summary->setWordWrap(true);
+            summary->setStyleSheet(QStringLiteral("color:#374151;"));
+
+            const QString csv = currentValue.toString();
+            auto renderSummary = [summary](const QString& v) {
+                if (v.isEmpty()) {
+                    summary->setText(QStringLiteral("未选择（默认砸最左侧式神）"));
+                    return;
+                }
+                QStringList parts;
+                for (const QString& one : v.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+                    parts << shishenLabel(one.trimmed());
+                }
+                summary->setText(QStringLiteral("已选 %1 只：%2")
+                                     .arg(parts.size()).arg(parts.join(QStringLiteral(" → "))));
+            };
+            renderSummary(csv);
+
+            auto* pickBtn = new QPushButton(QStringLiteral("选择…"), row);
+            pickBtn->setCursor(Qt::PointingHandCursor);
+            rowLayout->addWidget(summary, 1);
+            rowLayout->addWidget(pickBtn);
+
+            connect(pickBtn, &QPushButton::clicked, this, [this, configId, key, summary]() {
+                const QString cur = getSystemConfigValue(configId, key, QString()).toString();
+                ShikigamiPickerDialog dialog(cur, this);
+                if (dialog.exec() != QDialog::Accepted) {
+                    return;
+                }
+                const QString picked = dialog.selectedCsv();
+                // 优先列表需要执行期读取，直接写回 config.json（不走本标签页覆盖值）
+                updateSystemConfigValue(AppPaths::instance().configPath(), configId, key, picked);
+                QStringList parts;
+                for (const QString& one : picked.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+                    parts << shishenLabel(one.trimmed());
+                }
+                summary->setText(parts.isEmpty()
+                    ? QStringLiteral("未选择（默认砸最左侧式神）")
+                    : QStringLiteral("已选 %1 只：%2").arg(parts.size())
+                          .arg(parts.join(QStringLiteral(" → "))));
+                emit profilesChanged(configId);
+            });
+            fieldLayout->addWidget(row);
         } else if (control == "input") {
             // 文本输入：QLineEdit
             auto *edit = new QLineEdit(fieldWidget);
