@@ -755,12 +755,12 @@
                 "key": "clickYPercent",
                 "label": "点击高度(%)",
                 "control": "number",
-                "value": 80,
+                "value": 75,
                 "decimals": 0,
                 "min": 30,
                 "max": 90,
                 "step": 1,
-                "tip": "点击点占画面高度的百分比（默认 80%，界面下方），每次在 ±3% 内随机抖动。"
+                "tip": "点击点占画面高度的百分比（默认 75%，界面下方），每次在 ±3% 内随机抖动。"
             },
             {
                 "key": "leadMs",
