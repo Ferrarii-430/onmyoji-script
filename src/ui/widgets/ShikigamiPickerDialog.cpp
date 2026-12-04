@@ -13,8 +13,26 @@
 namespace {
 constexpr int kIdRole = Qt::UserRole + 1;
 
+// 道具类型的显示名（key 直接用游戏侧 buffName 的值）
+QString itemDisplayName(const QString& key)
+{
+    static const QHash<QString, QString> m = {
+        { QStringLiteral("bingdong"), QStringLiteral("冻结") },
+        { QStringLiteral("jiansu"),   QStringLiteral("减速") },
+        { QStringLiteral("jiasu"),    QStringLiteral("加速撒豆") },
+        { QStringLiteral("up"),       QStringLiteral("概率up") },
+        { QStringLiteral("haoyouup"), QStringLiteral("好友概率up") },
+        { QStringLiteral("douzi"),    QStringLiteral("获取豆子") },
+    };
+    return m.value(key);
+}
+
 QString displayText(const QString& id, const QString& name)
 {
+    const QString in = itemDisplayName(id);
+    if (!in.isEmpty()) {
+        return QStringLiteral("【道具】%1").arg(in);
+    }
     return name.isEmpty() ? id : QStringLiteral("%1  (%2)").arg(name, id);
 }
 } // namespace
@@ -22,7 +40,7 @@ QString displayText(const QString& id, const QString& name)
 ShikigamiPickerDialog::ShikigamiPickerDialog(const QString& csv, QWidget* parent)
     : QDialog(parent)
 {
-    setWindowTitle(QStringLiteral("选择优先式神"));
+    setWindowTitle(QStringLiteral("配置优先级队列"));
     resize(760, 540);
 
     auto* root = new QVBoxLayout(this);
@@ -30,7 +48,7 @@ ShikigamiPickerDialog::ShikigamiPickerDialog(const QString& csv, QWidget* parent
     root->setSpacing(8);
 
     auto* hint = new QLabel(
-        QStringLiteral("勾选左侧式神加入优先级；右侧列表可拖拽调整顺序，靠上的优先。"), this);
+        QStringLiteral("双击左侧项（或选中后点「加入」）移入右侧队列；右侧从上到下就是优先级，可拖拽调整。"), this);
     hint->setStyleSheet(QStringLiteral("color:#6b7280;"));
     root->addWidget(hint);
 
@@ -46,7 +64,8 @@ ShikigamiPickerDialog::ShikigamiPickerDialog(const QString& csv, QWidget* parent
     left->addWidget(m_search);
 
     m_all = new QListWidget(this);
-    m_all->setSelectionMode(QAbstractItemView::NoSelection);
+    m_all->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_all->setSelectionBehavior(QAbstractItemView::SelectRows);
     left->addWidget(m_all, 1);
     loadShikigami();          // 必须在 m_all 建好之后，否则 QListWidgetItem 拿到空父控件
     body->addLayout(left, 1);
@@ -92,15 +111,24 @@ ShikigamiPickerDialog::ShikigamiPickerDialog(const QString& csv, QWidget* parent
     connect(m_search, &QLineEdit::textChanged, this,
             [this](const QString& t) { applyFilter(t); });
     connect(addBtn, &QPushButton::clicked, this, [this]() {
-        for (int i = 0; i < m_all->count(); ++i) {
-            QListWidgetItem* it = m_all->item(i);
-            if (it->checkState() == Qt::Checked) {
-                ensureSelected(it->data(kIdRole).toString());
-            }
+        // 复选框已经去掉，改成按「当前选中项」加入
+        QListWidgetItem* it = m_all->currentItem();
+        if (it && !it->isHidden()) {
+            ensureSelected(it->data(kIdRole).toString());
         }
     });
     connect(m_removeBtn, &QPushButton::clicked, this, [this]() {
-        delete m_picked->takeItem(m_picked->currentRow());
+        QListWidgetItem* it = m_picked->takeItem(m_picked->currentRow());
+        if (!it) return;
+        const QString id = it->data(kIdRole).toString();
+        const QString text = it->text();
+        delete it;
+        if (!id.isEmpty()) {          // 放回左侧待选池
+            auto* back = new QListWidgetItem(text);
+            back->setData(kIdRole, id);
+            m_all->addItem(back);
+            m_all->sortItems();
+        }
         syncRemoveButton();
     });
     connect(m_picked, &QListWidget::currentRowChanged, this,
@@ -108,12 +136,11 @@ ShikigamiPickerDialog::ShikigamiPickerDialog(const QString& csv, QWidget* parent
     connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
 
-    // 勾选即加入，减少一次点击
-    connect(m_all, &QListWidget::itemChanged, this, [this](QListWidgetItem* it) {
-        if (it->checkState() == Qt::Checked) {
-            ensureSelected(it->data(kIdRole).toString());
-        }
-    });
+    // 双击左侧直接加入右侧
+    connect(m_all, &QListWidget::itemDoubleClicked, this,
+            [this](QListWidgetItem* it) {
+                if (it) ensureSelected(it->data(kIdRole).toString());
+            });
 
     syncRemoveButton();
 }
@@ -134,10 +161,22 @@ void ShikigamiPickerDialog::loadShikigami()
 
         auto* item = new QListWidgetItem(displayText(id, name), m_all);
         item->setData(kIdRole, id);
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(Qt::Unchecked);
     }
     m_all->sortItems();
+
+    // 道具放在候选列表最顶部：优先级列表里它们也能参与排序，
+    // 语义是「场上有这类型道具就先砸它」。
+    const QStringList itemKeys = { QStringLiteral("bingdong"), QStringLiteral("jiansu"),
+                                   QStringLiteral("jiasu"), QStringLiteral("up"),
+                                   QStringLiteral("haoyouup"), QStringLiteral("douzi") };
+    for (int i = itemKeys.size() - 1; i >= 0; --i) {
+        const QString id = itemKeys[i];
+        const QString nm = itemDisplayName(id);
+        m_nameById.insert(id, nm);
+        auto* item = new QListWidgetItem(displayText(id, nm));
+        item->setData(kIdRole, id);
+        m_all->insertItem(0, item);
+    }
 }
 
 void ShikigamiPickerDialog::ensureSelected(const QString& id)
@@ -146,17 +185,18 @@ void ShikigamiPickerDialog::ensureSelected(const QString& id)
     for (int i = 0; i < m_picked->count(); ++i) {
         if (m_picked->item(i)->data(kIdRole).toString() == id) return;
     }
-    auto* item = new QListWidgetItem(displayText(id, m_nameById.value(id)), m_picked);
-    item->setData(kIdRole, id);
-    item->setFlags(item->flags() | Qt::ItemIsDragEnabled);
-
-    // 左侧同步勾选，避免重复添加
+    // 从左侧摘掉（左边只放还没选的），移进右侧队列
+    QString text = displayText(id, m_nameById.value(id));
     for (int i = 0; i < m_all->count(); ++i) {
         if (m_all->item(i)->data(kIdRole).toString() == id) {
-            m_all->item(i)->setCheckState(Qt::Checked);
+            text = m_all->item(i)->text();
+            delete m_all->takeItem(i);
             break;
         }
     }
+    auto* item = new QListWidgetItem(text, m_picked);
+    item->setData(kIdRole, id);
+    item->setFlags(item->flags() | Qt::ItemIsDragEnabled);
     syncRemoveButton();
 }
 

@@ -710,10 +710,10 @@
     },
     {
         "id": "B7E4D001-88A2-4C11-9F03-GHOSTWALKSCAN",
-        "name": "系统方案-百鬼夜行扫描",
+        "name": "系统方案-百鬼夜行(测试版)",
         "visible": true,
         "type": "system",
-        "tip": "监听轮数 = 任务循环次数（循环 0 = 持续监听）。",
+        "tip": "百鬼夜行测试版本，不稳定，并且未经过安全验证 非常危险，谨慎使用。",
         "steps": [
             {
                 "identifyErrorHandle": "next",
@@ -733,11 +733,11 @@
         "systemConfig": [
             {
                 "key": "priorityNames",
-                "label": "优先式神",
+                "label": "优先点击列表",
                 "control": "shikigamiPriority",
                 "value": "",
-                "placeholder": "式神名称或 id，逗号分隔，靠前优先",
-                "tip": "按从左到右的优先级砸对应式神；若它还没出场则等待。留空则砸最左侧（最先离场）的式神。"
+                "placeholder": "在弹窗里勾选式神和道具，右侧拖拽排序",
+                "tip": "严格按顺序判断：排前面的在场就先砸它，不在才看下一项；全都没有就等。道具项不受「命中后行为」影响。"
             },
             {
                 "key": "afterHit",
@@ -766,12 +766,12 @@
                 "key": "leadMs",
                 "label": "提前量(ms)",
                 "control": "number",
-                "value": 260,
+                "value": 120,
                 "decimals": 0,
                 "min": 0,
                 "max": 1200,
                 "step": 20,
-                "tip": "砸豆有出手与飞行延迟，点击需落在式神左侧。数值越大点得越靠左；左边界会自动夹住。"
+                "tip": "砸豆出手到命中有延迟，点击需落在式神前方（左侧）。式神约 8 秒走完全屏，数值越大点得越靠左；点空了就往小调，默认 120ms。"
             }
         ]
     }

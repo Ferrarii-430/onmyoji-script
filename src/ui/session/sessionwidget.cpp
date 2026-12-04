@@ -736,6 +736,20 @@ void sessionwidget::onItemClicked(QListWidgetItem *item) {
 // 式神 id → 名称（shishen.json，进程内只读一次），用于优先列表的显示
 static QString shishenLabel(const QString& id)
 {
+    // 道具类型（优先级列表里可以和式神混排）
+    static const QHash<QString, QString> itemNames = {
+        { QStringLiteral("bingdong"), QStringLiteral("冻结") },
+        { QStringLiteral("jiansu"),   QStringLiteral("减速") },
+        { QStringLiteral("jiasu"),    QStringLiteral("加速撒豆") },
+        { QStringLiteral("up"),       QStringLiteral("概率up") },
+        { QStringLiteral("haoyouup"), QStringLiteral("好友概率up") },
+        { QStringLiteral("douzi"),    QStringLiteral("获取豆子") },
+    };
+    const auto hit = itemNames.constFind(id);
+    if (hit != itemNames.constEnd()) {
+        return QStringLiteral("道具·%1").arg(hit.value());
+    }
+
     static const QHash<QString, QString> table = []() {
         QHash<QString, QString> m;
         QFile f(QCoreApplication::applicationDirPath()

@@ -50,12 +50,49 @@ namespace {
     static QHash<uint32_t, QString> heroNames();   // 定义在下方
 
     // 百鬼夜行方案的配置：优先式神列表 / 命中后行为
+    struct ItemHit {
+        double x = 0.0;
+        double y = 0.0;
+        QString type;
+    };
+
+    // 优先列表的一项：式神 或 道具类型，混在同一张表里按顺序判断
+    struct PrioEntry {
+        bool isItem = false;
+        uint32_t id = 0;
+        QString itemType;
+    };
+
     struct GwCfg {
-        QVector<uint32_t> ids;      // 按优先级排序的式神 id
+        QVector<uint32_t> ids;      // 仅式神部分，兼容旧逻辑
+        QVector<PrioEntry> prio;    // 完整优先列表（式神 + 道具混排）
         QString afterHit = QStringLiteral("等待下一个目标");
         int clickYPercent = 80;
-        int leadMs = 260;
+        int leadMs = 120;
     };
+
+    // 道具类型别名：英文 key 与游戏里的中文显示名都认
+    static QHash<QString, QString> itemAlias()
+    {
+        static const QHash<QString, QString> m = {
+            { QStringLiteral("bingdong"), QStringLiteral("bingdong") },
+            { QStringLiteral("冻结"),     QStringLiteral("bingdong") },
+            { QStringLiteral("冰冻"),     QStringLiteral("bingdong") },
+            { QStringLiteral("jiansu"),   QStringLiteral("jiansu") },
+            { QStringLiteral("减速"),     QStringLiteral("jiansu") },
+            { QStringLiteral("jiasu"),    QStringLiteral("jiasu") },
+            { QStringLiteral("加速撒豆"), QStringLiteral("jiasu") },
+            { QStringLiteral("加速"),     QStringLiteral("jiasu") },
+            { QStringLiteral("up"),       QStringLiteral("up") },
+            { QStringLiteral("概率up"),   QStringLiteral("up") },
+            { QStringLiteral("haoyouup"), QStringLiteral("haoyouup") },
+            { QStringLiteral("好友概率up"), QStringLiteral("haoyouup") },
+            { QStringLiteral("douzi"),    QStringLiteral("douzi") },
+            { QStringLiteral("豆子"),     QStringLiteral("douzi") },
+            { QStringLiteral("获取豆子"), QStringLiteral("douzi") },
+        };
+        return m;
+    }
 
     static GwCfg loadGwCfg()
     {
@@ -87,7 +124,7 @@ namespace {
             } else if (k == QLatin1String("clickYPercent")) {
                 cfg.clickYPercent = qBound(20, o.value(QStringLiteral("value")).toInt(80), 95);
             } else if (k == QLatin1String("leadMs")) {
-                cfg.leadMs = qBound(0, o.value(QStringLiteral("value")).toInt(260), 1200);
+                cfg.leadMs = qBound(0, o.value(QStringLiteral("value")).toInt(120), 1200);
             }
         }
 
@@ -99,41 +136,42 @@ namespace {
         }
         const QStringList toks = priorityStr.split(
             QRegularExpression(QStringLiteral("[,，\\s]+")), Qt::SkipEmptyParts);
+        const auto alias = itemAlias();
         for (const QString& one : toks) {
             const QString t = one.trimmed();
             if (t.isEmpty()) continue;
+            // 先看是不是道具类型（中英文都认），是就作为道具项进列表
+            const auto own = alias.constFind(t);
+            if (own != alias.constEnd()) {
+                PrioEntry e;
+                e.isItem = true;
+                e.itemType = own.value();
+                cfg.prio.push_back(e);
+                continue;
+            }
             bool ok = false;
             const uint32_t id = t.toUInt(&ok);
-            if (ok && id) { cfg.ids.push_back(id); continue; }
+            if (ok && id) {
+                cfg.ids.push_back(id);
+                PrioEntry e;
+                e.id = id;
+                cfg.prio.push_back(e);
+                continue;
+            }
             const auto it2 = rev.constFind(t);
             if (it2 != rev.constEnd()) {
                 cfg.ids.push_back(it2.value());
+                PrioEntry e;
+                e.id = it2.value();
+                cfg.prio.push_back(e);
             } else {
-                Logger::log(QString("百鬼夜行自动投豆: 无法识别的优先式神 <%1>").arg(t));
+                Logger::log(QString("百鬼夜行自动投豆: 无法识别的优先项 <%1>").arg(t));
             }
         }
         return cfg;
     }
 
     // 帧坐标 → 屏幕坐标（用于画标记与 SendInput）
-    static bool frameToScreen(const cv::Point& framePt, QPoint& out, QString& err)
-    {
-        GameWindow& gw = GameWindow::instance();
-        HWND h = gw.handle();
-        if (!IsWindow(h)) {
-            err = QStringLiteral("无效窗口");
-            return false;
-        }
-        const cv::Point client = gw.mapCapturePointToClient(framePt);
-        POINT sp{ client.x, client.y };
-        if (!ClientToScreen(h, &sp)) {
-            err = QStringLiteral("ClientToScreen 失败");
-            return false;
-        }
-        out = QPoint(sp.x, sp.y);
-        return true;
-    }
-
     // 硬件级点击：PostMessage 对 NeoX 无效（只认真实输入），走 SendInput。
     static bool hardwareClickScreen(const QPoint& screenPt, QString& detail)
     {
@@ -211,10 +249,10 @@ bool executeGhostWalkScan()
         return false;
     }
     if (!scanner.ensureOpen(pid)) {
-        // DLL 未注入时实体映射不存在。先触发一次截图完成注入（截图结果不参与
-        // 扫描），再重试映射——否则纯扫描方案在刚启动游戏的场景下永远无数据。
+        // DLL 未注入时实体映射不存在。下发一次日志路径即可让注入器把 DLL
+        // 加载进游戏进程（纯注入，不产生任何截图），再重试映射。
         Logger::log(QString("百鬼夜行扫描: 实体共享内存未找到 (PID=%1)，尝试注入 hook DLL").arg(pid));
-        capture::captureGameWindow();
+        capture::setDllLogPath();
         if (!scanner.ensureOpen(pid)) {
             Logger::log(QString("百鬼夜行扫描: 注入后仍未找到实体共享内存 (PID=%1)"
                 " —— DLL 版本过旧（需含实体扫描子系统）或注入失败").arg(pid));
@@ -450,7 +488,6 @@ bool executeGhostWalkScan()
                 : QString("百鬼夜行自动投豆: 优先顺序 [%1] 命中后=%2（砸到为止，砸不到则跟到出屏）")
                       .arg(s2.trimmed()).arg(cfg.afterHit));
         }
-        int prioIdx = 0;
         int hitsOnPriority = 0;
         QSet<uint32_t> hitDone;   // 已经砸到过的 id，不再重复作为优先目标
 
@@ -483,8 +520,35 @@ bool executeGhostWalkScan()
         };
         // 在场目标表：id|进度|存活秒数。DLL 只写「当前还在屏幕上」的式神，
         // 砸中后会立刻从表里消失 —— 这就是命中判据。
-        auto readTargets = [&targetsPath](QHash<uint32_t, QPair<double, double>>& out) -> bool {
+        // 目标表：id|进度|存活秒数|速度倍率（1=正常，<1 减速，0 冰冻）
+        // 道具位置：DLL 扫出来的上半屏 Node，格式 x|y|名字（y 是 UI 坐标，原点左下）
+        const QString itemPath = QCoreApplication::applicationDirPath()
+            + QStringLiteral("/src/resource/hook/gw_itempos.txt");
+        auto readItems = [&itemPath](QVector<ItemHit>& out) -> bool {
             out.clear();
+            QFile f(itemPath);
+            const QDateTime mt = QFileInfo(f).lastModified();
+            if (!mt.isValid() || mt.secsTo(QDateTime::currentDateTime()) > 2)
+                return false;
+            if (!f.open(QIODevice::ReadOnly)) return false;
+            const QStringList lines = QString::fromLatin1(f.readAll())
+                                          .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            for (const QString& ln : lines) {
+                const QStringList p = ln.trimmed().split(QLatin1Char('|'));
+                if (p.size() < 2) continue;
+                ItemHit it;
+                it.x = p[0].toDouble();
+                it.y = p[1].toDouble();
+                if (p.size() >= 3) it.type = p[2].trimmed().toLower();
+                out.push_back(it);
+            }
+            return !out.isEmpty();
+        };
+
+        auto readTargets = [&targetsPath](QHash<uint32_t, QPair<double, double>>& out,
+                                          QHash<uint32_t, double>& mulOut) -> bool {
+            out.clear();
+            mulOut.clear();
             QFile f(targetsPath);
             // 只认 2 秒内的新数据：DLL 在结算界面不写目标表，
             // 读到上一局残留会让脚本对着早就没人的位置一直砸。
@@ -500,6 +564,7 @@ bool executeGhostWalkScan()
                 const uint32_t id = p[0].toUInt();
                 if (!id) continue;
                 out.insert(id, {p[1].toDouble(), p[2].toDouble()});   // prog, age
+                if (p.size() >= 4) mulOut.insert(id, p[3].toDouble());
             }
             return !out.isEmpty();
         };
@@ -551,30 +616,94 @@ bool executeGhostWalkScan()
             if (!kUseVisionClick) {
                 QHash<uint32_t, QPair<double, double>> tg;   // id -> (prog, age)
                 QHash<uint32_t, double> rp;                 // id -> 真实世界 x
+                QHash<uint32_t, double> mulMap;              // id -> 速度倍率
+                // 道具位置换算预览（不点击，只打日志核对坐标系）。
+                // UI 坐标原点在左下、y 向上，所以 y 要翻一次；参考分辨率暂按 1280x720，
+                // 两种 y 方向都打出来，对着游戏里道具的实际位置一看就知道哪个对。
+                {
+                    static qint64 lastItemLog = 0;
+                    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+                    if (nowMs - lastItemLog > 1000) {
+                        QVector<ItemHit> items;
+                        if (readItems(items)) {
+                            lastItemLog = nowMs;
+                            HWND hw = GameWindow::instance().handle();
+                            RECT rc{};
+                            POINT org{ 0, 0 };
+                            if (IsWindow(hw) && GetClientRect(hw, &rc)
+                                && ClientToScreen(hw, &org)) {
+                                const double cw = rc.right - rc.left;
+                                const double chh = rc.bottom - rc.top;
+                                QString s;
+                                for (const auto& it : items) {
+                                    const double px = it.x / 1280.0 * cw;
+                                    const double pyUp = (720.0 - it.y) / 720.0 * chh;
+                                    const double pyDn = it.y / 720.0 * chh;
+                                    s += QString("(%1,%2,%7)->上(%3,%4)/下(%5,%6) ")
+                                         .arg(it.x, 0, 'f', 0).arg(it.y, 0, 'f', 0)
+                                         .arg(int(org.x + px)).arg(int(org.y + pyUp))
+                                         .arg(int(org.x + px)).arg(int(org.y + pyDn))
+                                         .arg(it.type);
+                                }
+                                Logger::log(QString("百鬼夜行自动投豆: 道具%1 客户区%2x%3")
+                                    .arg(s.trimmed()).arg(int(cw)).arg(int(chh)));
+                            }
+                        }
+                    }
+                }
+
                 const bool hasReal = readRealPos(rp);
                 // 表空也要放行：砸中最后一只时表会变空，命中判定必须能看到
-                if (!readTargets(tg) && !trackId) { QThread::msleep(250); continue; }
+                if (!readTargets(tg, mulMap) && !trackId) { QThread::msleep(250); continue; }
 
-                // ---- 命中判定：砸到为止，不看次数 ----
+                int rewardN = 0;
+                QString rewardCsv;
+                readReward(rewardN, rewardCsv);
+                const QStringList rewardIds =
+                    rewardCsv.split(QLatin1Char(','), Qt::SkipEmptyParts);
+
+                // 已入账 = 已经砸掉并消失。目标表不一定同步（DLL 按 age 推算在场），
+                // 所以这里主动停手，避免对着已经不存在的物体反复点击。
+                if (trackId && rewardIds.contains(QString::number(trackId))) {
+                    if (!hitDone.contains(trackId)) {
+                        ++hitsOnPriority;
+                        hitDone.insert(trackId);
+                        Logger::log(QString("百鬼夜行自动投豆: 砸中 %1（已入账，进度%2）")
+                            .arg(heroLabel(trackId)).arg(trackProg, 0, 'f', 2));
+                        if (cfg.afterHit == QStringLiteral("停止任务")) {
+                            stopRun = true;
+                        } else if (cfg.afterHit == QStringLiteral("继续砸同一只")) {
+                            stickyId = trackId;
+                        }
+                    }
+                    trackId = 0;
+                    missStreak = 0;
+                }
+                if (stopRun) break;
+
+                // ---- 命中判定 ----
+                // 不能只看「目标从表里消失」：相邻式神砸中也会让人数-1，
+                // 目标自己飞出场同样会消失。真正权威的是 rewardHeroList
+                // （DLL 写在 gw_stats.txt 第 9 段）——只有砸中的式神才会入账。
                 if (trackId) {
                     if (!tg.contains(trackId)) {
                         ++missStreak;
                         if (missStreak >= 2) {          // 连续两帧都不在 = 真的没了
-                            if (trackProg < 0.90) {
+                            const bool got = rewardIds.contains(QString::number(trackId));
+                            if (got) {
                                 ++hitsOnPriority;
-                                hitDone.insert(trackId);
-                                Logger::log(QString("百鬼夜行自动投豆: 砸中 %1（消失时进度%2）")
+                                hitDone.insert(trackId);   // 命中过的不再作为优先目标
+                                Logger::log(QString("百鬼夜行自动投豆: 砸中 %1（已入账，进度%2）")
                                     .arg(heroLabel(trackId)).arg(trackProg, 0, 'f', 2));
-                                // 这个目标已经拿到，转到下一个优先目标
-                                if (!cfg.ids.isEmpty() && cfg.ids.indexOf(trackId) == prioIdx
-                                    && cfg.afterHit != QStringLiteral("继续砸同一只")) {
-                                    ++prioIdx;
-                                }
                                 if (cfg.afterHit == QStringLiteral("停止任务")) {
                                     stopRun = true;
                                 } else if (cfg.afterHit == QStringLiteral("继续砸同一只")) {
                                     stickyId = trackId;   // 等它再出场时优先砸它
                                 }
+                            } else {
+                                // 没入账：要么砸到别的式神、要么它自己飞走了
+                                Logger::log(QString("百鬼夜行自动投豆: %1 离场未入账（进度%2）")
+                                    .arg(heroLabel(trackId)).arg(trackProg, 0, 'f', 2));
                             }
                             trackId = 0;
                             missStreak = 0;
@@ -587,23 +716,67 @@ bool executeGhostWalkScan()
                 if (stopRun) break;
                 if (stickyId && !tg.contains(stickyId)) stickyId = 0;   // 它已经不在场了
 
-                // ---- 选目标 ----
+                // ---- 选目标：按优先列表逐项找第一个「当前可用」的 ----
+                // 列表混排式神和道具类型，谁在前就先处理谁：
+                //   道具条目 → 该类型有货就砸，没有就看下一项
+                //   式神条目 → 在场且没砸过就砸
                 uint32_t wantId = 0;
-                if (stickyId) wantId = stickyId;
-                bool waitPrio = false;
-                if (!wantId && !cfg.ids.isEmpty()) {
-                    while (prioIdx < cfg.ids.size() && !cfg.ids.isEmpty()
-                           && hitDone.contains(cfg.ids[prioIdx])
-                           && cfg.afterHit != QStringLiteral("继续砸同一只")) {
-                        ++prioIdx;
-                    }
-                    if (prioIdx < cfg.ids.size()) {
-                        const uint32_t pid = cfg.ids[prioIdx];
-                        if (tg.contains(pid)) wantId = pid;
-                        else waitPrio = true;
+                ItemHit itemPick;
+                bool hasItemPick = false;
+                if (stickyId && tg.contains(stickyId)) {
+                    wantId = stickyId;
+                } else if (!cfg.prio.isEmpty()) {
+                    QVector<ItemHit> itemsNow;
+                    const bool itemsOk = readItems(itemsNow);
+                    for (const PrioEntry& e : cfg.prio) {
+                        if (e.isItem) {
+                            if (!itemsOk) continue;
+                            for (const ItemHit& it : itemsNow) {
+                                if (it.type != e.itemType) continue;
+                                if (!hasItemPick || it.x > itemPick.x) {
+                                    itemPick = it;
+                                    hasItemPick = true;
+                                }
+                            }
+                            if (hasItemPick) break;
+                        } else if (tg.contains(e.id) && !hitDone.contains(e.id)
+                                   && !rewardIds.contains(QString::number(e.id))) {
+                            wantId = e.id;
+                            break;
+                        }
                     }
                 }
-                if (waitPrio) {
+
+                // 砸道具：落点在上半屏，和式神互不干扰，砸中即从表里消失
+                if (hasItemPick && clicks < kAutoThrowMax) {
+                    HWND hwI = GameWindow::instance().handle();
+                    RECT rcI{};
+                    POINT orgI{ 0, 0 };
+                    if (IsWindow(hwI) && GetClientRect(hwI, &rcI)
+                        && ClientToScreen(hwI, &orgI)) {
+                        const double cwI = rcI.right - rcI.left;
+                        const double chI = rcI.bottom - rcI.top;
+                        if (cwI > 16.0 && chI > 16.0) {
+                            // UI 坐标：原点左下、y 向上；设计分辨率 1280x720
+                            const int sxI = qBound(2, int(itemPick.x / 1280.0 * cwI),
+                                                   int(cwI) - 3);
+                            const int syI = qBound(2, int((720.0 - itemPick.y) / 720.0 * chI),
+                                                   int(chI) - 3);
+                            POINT spI{ orgI.x + sxI, orgI.y + syI };
+                            QString detI;
+                            if (hardwareClickScreen(QPoint(spI.x, spI.y), detI)) {
+                                ++clicks;
+                                Logger::log(QString("百鬼夜行自动投豆: 砸道具 %1 屏幕(%2,%3) %4")
+                                    .arg(itemPick.type).arg(spI.x).arg(spI.y).arg(detI));
+                            }
+                            QThread::msleep(180);
+                        }
+                    }
+                    continue;
+                }
+
+                // 优先列表都是严格队列：高优先级不在场才看下一项，全都没有就等
+                if (!wantId && !hasItemPick && !cfg.prio.isEmpty()) {
                     static qint64 lastW = 0;
                     const qint64 nowMs2 = QDateTime::currentMSecsSinceEpoch();
                     if (nowMs2 - lastW > 5000) {
@@ -611,17 +784,18 @@ bool executeGhostWalkScan()
                         QString ids;
                         for (auto it = tg.constBegin(); it != tg.constEnd(); ++it)
                             ids += QString::number(it.key()) + QLatin1Char(' ');
-                        Logger::log(QString("百鬼夜行自动投豆: 等待优先式神 %1（场上: %2%3）")
-                            .arg(heroLabel(cfg.ids[prioIdx])).arg(ids.trimmed())
+                        Logger::log(QString("百鬼夜行自动投豆: 等待优先目标（场上: %1%2）")
+                            .arg(ids.trimmed())
                             .arg(hasReal ? QStringLiteral(" 真实坐标") : QString()));
                     }
                     QThread::msleep(250);
                     continue;
                 }
                 if (!wantId) {
-                    // 没配优先 / 优先都已完成：砸进度最大的（最接近离场）
+                    // 优先列表都不可用：砸进度最大的（最接近离场）
                     double bestProg = -1.0;
                     for (auto it = tg.constBegin(); it != tg.constEnd(); ++it) {
+                        if (rewardIds.contains(QString::number(it.key()))) continue;
                         if (it.value().first > bestProg) {
                             bestProg = it.value().first;
                             wantId = it.key();
@@ -639,9 +813,16 @@ bool executeGhostWalkScan()
                     QThread::msleep(150);
                     continue;
                 }
+                if (prog < 0.12) {
+                    // 刚出生还在屏幕右侧外，这时候砸等于扔在空处：等它走进来
+                    QThread::msleep(100);
+                    continue;
+                }
 
                 const double realX = rp.value(wantId);
                 const bool haveX = hasReal && rp.contains(wantId);
+                // 速度倍率：1=正常，<1 被减速，0 被冰冻（此时不预判，直接点它停住的位置）
+                const double mul = qBound(0.0, mulMap.value(wantId, 1.0), 1.0);
                 // 速度不再依赖配置的「行走时长」：优先用真实坐标差分，
                 // 没有真实坐标时用进度差分，两者都能反映减速道具的效果。
                 double vWorld = 0.0;
@@ -670,37 +851,46 @@ bool executeGhostWalkScan()
 
                 const double wx = haveX ? realX
                                         : (kPathStartX + (kPathEndX - kPathStartX) * prog);
+                // 注意：不要拿 mul 再去缩放 vWorld。进度本身是用「有效时间」算的，
+                // 减速时 prog 变化率已经跟着降下来了，vWorld 由 prog 差分得出，
+                // 这里再乘一次就是双重减速，提前量会缩到几乎为零反而点左。
 
-                cv::Mat probe = capture::captureGameWindow();   // 仅用于取当前画幅尺寸
-                if (probe.empty()) { QThread::msleep(200); continue; }
-                cv::Size capSz = GameWindow::instance().lastCaptureSize();
-                if (capSz.width <= 0 || capSz.height <= 0) capSz = probe.size();
-                const double W = capSz.width;
-                const double Hh = capSz.height;
+                // 不截图：直接用窗口客户区尺寸算落点。
+                // 之前每次点击前截一张图只为拿画幅，是完全多余的。
+                HWND hw = GameWindow::instance().handle();
+                RECT rc{};
+                if (!IsWindow(hw) || !GetClientRect(hw, &rc)) {
+                    QThread::msleep(200);
+                    continue;
+                }
+                const double W = rc.right - rc.left;
+                const double Hh = rc.bottom - rc.top;
+                if (W < 16.0 || Hh < 16.0) { QThread::msleep(200); continue; }
 
-                const double leadSec = (220 + leadMs) / 1000.0;
+                // 提前量只用手动配置值。之前额外加了 220ms 的「出手延迟」，
+                // 在式神 8 秒走完全屏（约 110px/s）时这就多推 24px，
+                // 再加上 1.2% 画幅的左偏，落点会整体压到式神左侧点空。
+                const double leadSec = leadMs / 1000.0;
                 const double wxPred = wx + vWorld * leadSec;
-                // 落点取躯干偏左一点（模型自身有宽度），并夹在左边界内
                 int sx = static_cast<int>(W * (wxPred - kPathEndX)
-                                              / (kPathStartX - kPathEndX)
-                                          - W * 0.012);
-                sx = qBound(4, sx, static_cast<int>(W) - 4);
+                                              / (kPathStartX - kPathEndX));
+                sx = qBound(3, sx, static_cast<int>(W) - 4);
                 const int yPct = cfg.clickYPercent + (QRandomGenerator::global()->bounded(7) - 3);
-                const int sy = qBound(1, static_cast<int>(Hh * yPct / 100),
-                                      static_cast<int>(Hh) - 2);
+                const int sy = qBound(2, static_cast<int>(Hh * yPct / 100),
+                                      static_cast<int>(Hh) - 3);
 
                 {
                     static bool loggedY = false;
                     if (!loggedY) {
                         loggedY = true;
-                        Logger::log(QString("百鬼夜行自动投豆: 画幅 %1x%2 高度%3%")
-                            .arg(capSz.width).arg(capSz.height).arg(yPct));
+                        Logger::log(QString("百鬼夜行自动投豆: 客户区 %1x%2 高度%3%")
+                            .arg(static_cast<int>(W)).arg(static_cast<int>(Hh)).arg(yPct));
                     }
                 }
 
-                QString err;
-                QPoint screenPt;
-                if (!frameToScreen(cv::Point(sx, sy), screenPt, err)) continue;
+                POINT sp{ sx, sy };
+                if (!ClientToScreen(hw, &sp)) continue;
+                const QPoint screenPt(sp.x, sp.y);
 
                 {
                     const QPoint markerPt = screenPt;
@@ -713,12 +903,14 @@ bool executeGhostWalkScan()
                 QString detail;
                 const bool ok2 = hardwareClickScreen(screenPt, detail);
                 ++clicks;
-                Logger::log(QString("百鬼夜行自动投豆: 砸 %1 %2 进度%3 屏幕(%4,%5) y=%6% %7")
+                Logger::log(QString("百鬼夜行自动投豆: 砸 %1 %2 进度%3 屏幕(%4,%5) y=%6% %7%8")
                     .arg(heroLabel(wantId))
                     .arg(haveX ? QString("x=%1 真实").arg(realX, 0, 'f', 1)
                                : QString("存活%1s").arg(ageWanted, 0, 'f', 1))
                     .arg(prog, 0, 'f', 2)
-                    .arg(screenPt.x()).arg(screenPt.y()).arg(yPct).arg(detail));
+                    .arg(screenPt.x()).arg(screenPt.y()).arg(yPct).arg(detail)
+                    .arg(mul < 0.99
+                         ? QString(" 减速x%1").arg(mul, 0, 'f', 2) : QString()));
 
                 // 命中不在点击后立刻判定：砸中的式神会在下一帧从在场表里消失，
                 // 由循环顶部的 trackId 消失检测统一处理。
