@@ -120,4 +120,48 @@ struct Dx11EntityShared {
 };
 #pragma pack(pop)
 
+// ---------------------------------------------------------------------------
+// 百鬼夜行实时状态：DLL 侧 Python 每轮写入，主项目直接读内存。
+// 走共享内存而不是写文件，是为了去掉每 0.1s 三次 rename 带来的磁盘/杀软开销，
+// 同时保证 targets / items / stats 来自同一帧。
+// ---------------------------------------------------------------------------
+#define GW_LIVE_MAGIC      0x474C4956u   // 'GLIV'
+#define GW_LIVE_VERSION    1u
+#define GW_LIVE_TARGET_CAP 64
+#define GW_LIVE_ITEM_CAP   16
+#define GW_LIVE_REWARD_CAP 32
+#define GW_LIVE_BYTES      (52 + GW_LIVE_TARGET_CAP * 16 + GW_LIVE_ITEM_CAP * 24 + GW_LIVE_REWARD_CAP * 4)
+
+#pragma pack(push, 4)
+struct GwLiveTarget {
+    uint32_t heroId;
+    float    prog;
+    float    age;
+    float    mul;
+};
+struct GwLiveItem {
+    float    x;
+    float    y;
+    char     type[16];
+};
+struct GwLiveShared {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t sequence;      // 写完数据后自增（seqlock，读端前后各读一次比对）
+    uint32_t targetCount;
+    uint32_t itemCount;
+    uint32_t walk;
+    uint32_t born;
+    uint32_t alive;
+    uint32_t hit;
+    uint32_t throwN;
+    uint32_t bean;
+    uint32_t rewardCount;
+    uint32_t reserved;
+    GwLiveTarget targets[GW_LIVE_TARGET_CAP];
+    GwLiveItem   items[GW_LIVE_ITEM_CAP];
+    uint32_t     rewardIds[GW_LIVE_REWARD_CAP];
+};
+#pragma pack(pop)
+
 #endif // DX11_CAPTURE_SHARED_H

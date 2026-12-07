@@ -26,8 +26,11 @@
 #include "src/engine/ScriptActions.h"
 #include "src/game/GameWindow.h"
 #include "src/game/capture/CaptureService.h"
+#include "src/game/capture/Dx11HookCapture.h"
+#include "src/game/capture/Dx11CaptureShared.h"
 #include "src/game/capture/Dx11EntityScanner.h"
 #include "src/platform/ClickMarker.h"
+#include "src/core/SettingManager.h"
 #include "src/vision/GhostMotion.h"
 
 using core::waitWithEventProcessing;
@@ -42,7 +45,7 @@ namespace {
     // 行走路径的世界 x 两端（来自 EffectGhostStartPos / EffectGhostEndPos）
     constexpr double kPathStartX = 95.0;
     constexpr double kPathEndX   = -161.05;
-    constexpr int  kAutoThrowMax   = 30;      // 本轮最多投几次
+    constexpr int  kAutoThrowMax   = 30;      // 兜底上限；实际按豆子数放宽
     constexpr int  kWaitWalkMaxMs  = 150000;  // 押注结束后等行走开始的上限
     constexpr double kAutoThrowLaneTop = 0.48;  // 车道带上沿（占画面高）
     constexpr double kAutoThrowLaneBot = 0.84;  // 车道带下沿
@@ -68,7 +71,7 @@ namespace {
         QVector<PrioEntry> prio;    // 完整优先列表（式神 + 道具混排）
         QString afterHit = QStringLiteral("等待下一个目标");
         int clickYPercent = 80;
-        int leadMs = 120;
+        int leadMs = 260;
     };
 
     // 道具类型别名：英文 key 与游戏里的中文显示名都认
@@ -124,7 +127,7 @@ namespace {
             } else if (k == QLatin1String("clickYPercent")) {
                 cfg.clickYPercent = qBound(20, o.value(QStringLiteral("value")).toInt(80), 95);
             } else if (k == QLatin1String("leadMs")) {
-                cfg.leadMs = qBound(0, o.value(QStringLiteral("value")).toInt(120), 1200);
+                cfg.leadMs = qBound(0, o.value(QStringLiteral("value")).toInt(260), 1200);
             }
         }
 
@@ -172,7 +175,10 @@ namespace {
     }
 
     // 帧坐标 → 屏幕坐标（用于画标记与 SendInput）
-    // 硬件级点击：PostMessage 对 NeoX 无效（只认真实输入），走 SendInput。
+    // 点击：跟随软件设置里的「鼠标点击模式」。
+    //    Hook        -> DLL 内部 PostMessage 到交换链输出窗口（后台，不抢前台）
+    //    PostMessage -> 找真实接收输入的子窗口再投递
+    //    InputMouse  -> SendInput（真实输入，需前台）
     static bool hardwareClickScreen(const QPoint& screenPt, QString& detail)
     {
         GameWindow& gw = GameWindow::instance();
@@ -181,30 +187,115 @@ namespace {
             detail = QStringLiteral("无效窗口");
             return false;
         }
-        if (GetForegroundWindow() != h) {
-            // Windows 有前台锁，单独 SetForegroundWindow 常静默失败。
-            // 附加到当前前台线程的输入队列后再设置，成功率接近 100%。
-            HWND fg = GetForegroundWindow();
-            const DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
-            const DWORD myThread = GetCurrentThreadId();
-            if (fgThread && fgThread != myThread)
-                AttachThreadInput(myThread, fgThread, TRUE);
-            if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-            SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-            BringWindowToTop(h);
-            SetForegroundWindow(h);
-            SetFocus(h);
-            if (fgThread && fgThread != myThread)
-                AttachThreadInput(myThread, fgThread, FALSE);
-            Sleep(120);
+
+        POINT cp{ screenPt.x(), screenPt.y() };
+        if (!ScreenToClient(h, &cp)) {
+            detail = QStringLiteral("屏幕坐标换算失败");
+            return false;
         }
-        const bool fgOk = (GetForegroundWindow() == h);
-        const bool ok = MouseSimulator::ClickAt(screenPt.x(), screenPt.y());
-        detail = QStringLiteral("屏幕(%1,%2) %3 前台%4")
-                     .arg(screenPt.x()).arg(screenPt.y())
-                     .arg(ok ? QStringLiteral("SendInput成功") : QStringLiteral("SendInput失败"))
-                     .arg(fgOk ? QStringLiteral("是") : QStringLiteral("否"));
-        return ok;
+
+        // clickInWindow 吃的是截图坐标，这里让「截图→客户区」变成 1:1
+        RECT rc{};
+        if (GetClientRect(h, &rc)) {
+            gw.setLastCaptureSize(cv::Size(rc.right - rc.left, rc.bottom - rc.top));
+        }
+        gw.clickInWindow(cv::Point(cp.x, cp.y), QStringLiteral("百鬼投豆"));
+
+        detail = QStringLiteral("客户区(%1,%2) 模式=%3")
+                     .arg(cp.x).arg(cp.y)
+                     .arg(SETTING_CONFIG.getMouseClickMode());
+        return true;
+    }
+
+    // 百鬼实时状态快照（共享内存，DLL 侧 Python 每轮写一次）
+    struct GwLiveSnap {
+        QHash<uint32_t, QPair<double, double>> tg;
+        QHash<uint32_t, double> mul;
+        QVector<ItemHit> items;
+        QStringList rewards;
+        int bean = 0;
+        int alive = 0;
+        int born = 0;
+        int walkStart = 0;
+    };
+
+    // 读共享内存：OpenFileMapping 按 PID 缓存，之后只做指针读，无系统调用开销。
+    // seqlock：前后各读一次 sequence，不一致就丢弃这一帧（写入中）。
+    static bool readGwLive(GwLiveSnap& out)
+    {
+        // 按 PID 缓存映射：一个脚本实例只绑一个窗口，但切换窗口时旧句柄要能复用/清理，
+        // 多游戏窗口并存时也不会互相踩。
+        struct Entry { HANDLE h = nullptr; GwLiveShared* v = nullptr; };
+        static QHash<DWORD, Entry> cache;
+
+        const QString pidStr = GameWindow::instance().processId();
+        const DWORD pid = pidStr.isEmpty() ? 0 : pidStr.toULong();
+        if (!pid) return false;
+
+        Entry& e = cache[pid];
+        if (!e.v) {
+            const QString name = QStringLiteral("OnmyojiGwLive_%1").arg(pid);
+            e.h = OpenFileMappingW(FILE_MAP_READ, FALSE,
+                                   reinterpret_cast<LPCWSTR>(name.utf16()));
+            if (e.h) {
+                e.v = static_cast<GwLiveShared*>(
+                    MapViewOfFile(e.h, FILE_MAP_READ, 0, 0, sizeof(GwLiveShared)));
+                if (!e.v) {
+                    CloseHandle(e.h);
+                    e.h = nullptr;
+                }
+            }
+            if (!e.v) return false;
+        }
+        if (cache.size() > 8) {          // 兜底：避免长时间运行堆积句柄
+            for (auto it = cache.begin(); it != cache.end();) {
+                if (it.key() != pid) {
+                    if (it->v) UnmapViewOfFile(it->v);
+                    if (it->h) CloseHandle(it->h);
+                    it = cache.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        GwLiveShared* view = e.v;
+
+        if (!view || view->magic != GW_LIVE_MAGIC
+            || view->version != GW_LIVE_VERSION) {
+            return false;
+        }
+
+        const uint32_t s1 = view->sequence;
+        if (s1 == 0) return false;
+
+        out.tg.clear();
+        out.mul.clear();
+        out.items.clear();
+        out.rewards.clear();
+
+        const uint32_t n = qMin(view->targetCount, (uint32_t)GW_LIVE_TARGET_CAP);
+        for (uint32_t i = 0; i < n; ++i) {
+            const GwLiveTarget& t = view->targets[i];
+            if (!t.heroId) continue;
+            out.tg.insert(t.heroId, { t.prog, t.age });
+            out.mul.insert(t.heroId, t.mul);
+        }
+        const uint32_t m = qMin(view->itemCount, (uint32_t)GW_LIVE_ITEM_CAP);
+        for (uint32_t i = 0; i < m; ++i) {
+            ItemHit it;
+            it.x = view->items[i].x;
+            it.y = view->items[i].y;
+            it.type = QString::fromLatin1(view->items[i].type);
+            out.items.push_back(it);
+        }
+        const uint32_t r = qMin(view->rewardCount, (uint32_t)GW_LIVE_REWARD_CAP);
+        for (uint32_t i = 0; i < r; ++i) out.rewards << QString::number(view->rewardIds[i]);
+        out.bean = int(view->bean);
+        out.alive = int(view->alive);
+        out.born = int(view->born);
+        out.walkStart = int(view->walk);
+
+        return view->sequence == s1;   // 两次一致才算这一帧完整
     }
 
     // 式神 id → 名字（src/resource/shishen.json，278 条，进程内只读一次）
@@ -602,9 +693,27 @@ bool executeGhostWalkScan()
         uint32_t trackId = 0;
         double trackProg = 0.0;
         int missStreak = 0;
+        int sincePause = 0;
+        int lastAlive = -1;
+        uint32_t lastClickId = 0;
+        QHash<uint32_t, qint64> coolUntil;   // id -> 冷却到哪个时刻，砸中了就先停手
+
+        // 拟人节拍：基础间隔随机抖动，每 15~25 次插入一次 300~800ms 的停顿。
+        // 加速（吃到 jiasu）时整体压快，避免跟丢。
+        auto nextClickDelay = [&sincePause](bool fast) -> int {
+            auto* rng = QRandomGenerator::global();
+            ++sincePause;
+            if (sincePause >= 15 + int(rng->bounded(11))) {
+                sincePause = 0;
+                return 300 + int(rng->bounded(500));      // 犹豫一下
+            }
+            return fast ? 55 + int(rng->bounded(55))      // 55~109ms
+                        : 90 + int(rng->bounded(80));     // 90~169ms
+        };
         uint32_t stickyId = 0;      // afterHit = 继续砸同一只 时锁定它
         bool stopRun = false;
-        while (TaskRunner::instance().isRunning() && clicks < kAutoThrowMax
+        int throwCap = kAutoThrowMax;   // 有豆子数据后按豆子数放宽，30 次根本不够一局
+        while (TaskRunner::instance().isRunning() && clicks < throwCap
                && runTimer.elapsed() < 90000) {
             int wk = 0, hit = 0, thr = 0, bn = 0;
             if (!readStats(wk, hit, thr, bn)) break;
@@ -617,6 +726,8 @@ bool executeGhostWalkScan()
                 QHash<uint32_t, QPair<double, double>> tg;   // id -> (prog, age)
                 QHash<uint32_t, double> rp;                 // id -> 真实世界 x
                 QHash<uint32_t, double> mulMap;              // id -> 速度倍率
+                GwLiveSnap live;
+                const bool liveOk = readGwLive(live);
                 // 道具位置换算预览（不点击，只打日志核对坐标系）。
                 // UI 坐标原点在左下、y 向上，所以 y 要翻一次；参考分辨率暂按 1280x720，
                 // 两种 y 方向都打出来，对着游戏里道具的实际位置一看就知道哪个对。
@@ -654,13 +765,45 @@ bool executeGhostWalkScan()
 
                 const bool hasReal = readRealPos(rp);
                 // 表空也要放行：砸中最后一只时表会变空，命中判定必须能看到
-                if (!readTargets(tg, mulMap) && !trackId) { QThread::msleep(250); continue; }
+                if (liveOk && !live.tg.isEmpty()) {
+                    tg = live.tg;
+                    mulMap = live.mul;
+                    if (live.bean > 0) {
+                        throwCap = qMax(kAutoThrowMax, live.bean / 2);
+                    }
+                    // 上一轮砸过之后场上少了一只 → 那一下砸掉了。不管砸的是不是
+                    // 锁定目标，都先把它冷却 1.2 秒再说，避免对着空位连点。
+                    const qint64 nowMsC = QDateTime::currentMSecsSinceEpoch();
+                    if (lastAlive >= 0 && live.alive < lastAlive && lastClickId) {
+                        coolUntil.insert(lastClickId, nowMsC + 1200);
+                        Logger::log(QString("百鬼夜行自动投豆: %1 已砸掉（场上 %2->%3），暂停观察")
+                            .arg(heroLabel(lastClickId)).arg(lastAlive).arg(live.alive));
+                    }
+                    lastAlive = live.alive;
+                } else if (!readTargets(tg, mulMap) && !trackId) {
+                    QThread::msleep(250);
+                    continue;
+                }
 
-                int rewardN = 0;
-                QString rewardCsv;
-                readReward(rewardN, rewardCsv);
-                const QStringList rewardIds =
-                    rewardCsv.split(QLatin1Char(','), Qt::SkipEmptyParts);
+                // 必须是「见过非零豆子之后归零」才算真的用完：
+                // 映射刚建、Python 还没写进去时 bean 也是 0，不能据此退出。
+                {
+                    static bool sawBean = false;
+                    if (liveOk && live.bean > 0) sawBean = true;
+                    if (liveOk && sawBean && live.bean <= 0) {
+                        Logger::log(QStringLiteral("百鬼夜行自动投豆: 豆子已用完，停止点击等待结算"));
+                        break;
+                    }
+                }
+                QStringList rewardIds;
+                if (liveOk) {
+                    rewardIds = live.rewards;
+                } else {
+                    int rewardN = 0;
+                    QString rewardCsv;
+                    readReward(rewardN, rewardCsv);
+                    rewardIds = rewardCsv.split(QLatin1Char(','), Qt::SkipEmptyParts);
+                }
 
                 // 已入账 = 已经砸掉并消失。目标表不一定同步（DLL 按 age 推算在场），
                 // 所以这里主动停手，避免对着已经不存在的物体反复点击。
@@ -727,7 +870,9 @@ bool executeGhostWalkScan()
                     wantId = stickyId;
                 } else if (!cfg.prio.isEmpty()) {
                     QVector<ItemHit> itemsNow;
-                    const bool itemsOk = readItems(itemsNow);
+                    const bool itemsOk = liveOk ? !live.items.isEmpty()
+                                                : readItems(itemsNow);
+                    if (liveOk) itemsNow = live.items;
                     for (const PrioEntry& e : cfg.prio) {
                         if (e.isItem) {
                             if (!itemsOk) continue;
@@ -740,7 +885,8 @@ bool executeGhostWalkScan()
                             }
                             if (hasItemPick) break;
                         } else if (tg.contains(e.id) && !hitDone.contains(e.id)
-                                   && !rewardIds.contains(QString::number(e.id))) {
+                                   && !rewardIds.contains(QString::number(e.id))
+                                   && coolUntil.value(e.id, 0) <= QDateTime::currentMSecsSinceEpoch()) {
                             wantId = e.id;
                             break;
                         }
@@ -748,7 +894,7 @@ bool executeGhostWalkScan()
                 }
 
                 // 砸道具：落点在上半屏，和式神互不干扰，砸中即从表里消失
-                if (hasItemPick && clicks < kAutoThrowMax) {
+                if (hasItemPick && clicks < throwCap) {
                     HWND hwI = GameWindow::instance().handle();
                     RECT rcI{};
                     POINT orgI{ 0, 0 };
@@ -796,6 +942,7 @@ bool executeGhostWalkScan()
                     double bestProg = -1.0;
                     for (auto it = tg.constBegin(); it != tg.constEnd(); ++it) {
                         if (rewardIds.contains(QString::number(it.key()))) continue;
+                        if (coolUntil.value(it.key(), 0) > QDateTime::currentMSecsSinceEpoch()) continue;
                         if (it.value().first > bestProg) {
                             bestProg = it.value().first;
                             wantId = it.key();
@@ -813,20 +960,45 @@ bool executeGhostWalkScan()
                     QThread::msleep(150);
                     continue;
                 }
-                if (prog < 0.12) {
+                // 冰冻时 prog 会冻住（有效时间停走），如果连续几次都砸同一个点还没入账，
+                // 说明落点不对，继续砸只是白烧豆子 —— 跳过一次，下一轮再看。
+                {
+                    static uint32_t sameId = 0;
+                    static double sameProg = -1.0;
+                    static int sameCnt = 0;
+                    if (wantId == sameId && qAbs(prog - sameProg) < 0.008) {
+                        if (++sameCnt >= 6) {
+                            sameCnt = 0;
+                            Logger::log(QString("百鬼夜行自动投豆: %1 位置不动(进度%2)，跳过重试")
+                                .arg(heroLabel(wantId)).arg(prog, 0, 'f', 2));
+                            sameId = 0;
+                            sameProg = -1.0;
+                            QThread::msleep(200);
+                            continue;
+                        }
+                    } else {
+                        sameCnt = 0;
+                    }
+                    sameId = wantId;
+                    sameProg = prog;
+                }
+
+                if (prog < 0.05) {
                     // 刚出生还在屏幕右侧外，这时候砸等于扔在空处：等它走进来
-                    QThread::msleep(100);
+                    QThread::msleep(60);
                     continue;
                 }
 
                 const double realX = rp.value(wantId);
                 const bool haveX = hasReal && rp.contains(wantId);
                 // 速度倍率：1=正常，<1 被减速，0 被冰冻（此时不预判，直接点它停住的位置）
-                const double mul = qBound(0.0, mulMap.value(wantId, 1.0), 1.0);
+                const double mul = qBound(0.0, mulMap.value(wantId, 1.0), 3.0);
                 // 速度不再依赖配置的「行走时长」：优先用真实坐标差分，
                 // 没有真实坐标时用进度差分，两者都能反映减速道具的效果。
                 double vWorld = 0.0;
-                double leadMs = cfg.leadMs;
+                // 冰冻（mul<=0.01）时式神停在原地，提前量必须是 0，
+                // 否则会预判到左侧空白处。
+                double leadMs = (mul <= 0.01) ? 0.0 : cfg.leadMs;
                 const double nowSec = runTimer.elapsed() / 1000.0;
                 if (haveX) {
                     if (velId == wantId && velPrevT > 0.0 && (nowSec - velPrevT) > 0.04) {
@@ -837,7 +1009,9 @@ bool executeGhostWalkScan()
                     velPrevX = realX;
                     velPrevT = nowSec;
                     if (velReal < -0.5 && velReal > -80.0) vWorld = velReal;
-                    leadMs = qMin(static_cast<double>(cfg.leadMs), 300.0);
+                    if (mul > 0.01) {
+                        leadMs = qMin(static_cast<double>(cfg.leadMs), 300.0);
+                    }
                 } else {
                     constexpr double kSpan = kPathEndX - kPathStartX;   // 负值，向左
                     if (progId == wantId && progPrevT > 0.0 && (nowSec - progPrevT) > 0.04) {
@@ -888,21 +1062,21 @@ bool executeGhostWalkScan()
                     }
                 }
 
-                POINT sp{ sx, sy };
+                // 手抖：落点随机偏 ±4px，仍在目标体积内，但不会每次都正中
+                auto jitter = [](int v, int lo, int hi) {
+                    const int d = int(QRandomGenerator::global()->bounded(9)) - 4;
+                    return qBound(lo, v + d, hi);
+                };
+                POINT sp{ jitter(sx, 2, int(W) - 3), jitter(sy, 2, int(Hh) - 3) };
                 if (!ClientToScreen(hw, &sp)) continue;
                 const QPoint screenPt(sp.x, sp.y);
 
-                {
-                    const QPoint markerPt = screenPt;
-                    QMetaObject::invokeMethod(qApp, [markerPt]() {
-                        ClickMarker::instance().flashAt(markerPt, 1200);
-                    }, Qt::QueuedConnection);
-                }
-                QThread::msleep(220);
+                QThread::msleep(nextClickDelay(false));
 
                 QString detail;
                 const bool ok2 = hardwareClickScreen(screenPt, detail);
                 ++clicks;
+                lastClickId = wantId;
                 Logger::log(QString("百鬼夜行自动投豆: 砸 %1 %2 进度%3 屏幕(%4,%5) y=%6% %7%8")
                     .arg(heroLabel(wantId))
                     .arg(haveX ? QString("x=%1 真实").arg(realX, 0, 'f', 1)
@@ -912,32 +1086,50 @@ bool executeGhostWalkScan()
                     .arg(mul < 0.99
                          ? QString(" 减速x%1").arg(mul, 0, 'f', 2) : QString()));
 
-                // 命中不在点击后立刻判定：砸中的式神会在下一帧从在场表里消失，
-                // 由循环顶部的 trackId 消失检测统一处理。
-                QThread::msleep(450);
+                // 命中不在点击后立刻判定：rewardHeroList 入账后由循环顶部统一处理。
+                // 间隔按速度倍率收放：吃到 jiasu（加速撒豆）时式神跑得更快，要连得更密。
+                QThread::msleep(nextClickDelay(mul > 1.05));
                 continue;
             }
 
         }
 
-        // 结算：碎片列表通常在回合末才落账，结束时再读一次
+        // 结算：碎片要等回合真正结束才落账，而脚本退出时往往还在行走中。
+        // 这里最多等 12 秒，轮询到有数据就停，避免"战果 0 个"的假象。
         {
             int rn = 0;
             QString rcsv;
+            for (int wait = 0; wait < 12; ++wait) {
+                if (readReward(rn, rcsv) && rn > 0) break;
+                if (wait == 0) {
+                    Logger::log(QStringLiteral("百鬼夜行自动投豆: 等待结算落账…"));
+                }
+                QThread::msleep(1000);
+            }
             if (readReward(rn, rcsv)) {
                 QString pretty;
                 QHash<uint32_t, int> count;
+                // 格式是 heroId:count（DLL 从 RewardList 取），旧格式是纯 id
                 for (const QString& one : rcsv.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
-                    const uint32_t id = one.trimmed().toUInt();
-                    if (id) ++count[id];
+                    const QStringList kv = one.trimmed().split(QLatin1Char(':'));
+                    const uint32_t id = kv[0].toUInt();
+                    const int cnt = kv.size() > 1 ? qMax(1, kv[1].toInt()) : 1;
+                    if (id) count[id] += cnt;
                 }
+                int totalGot = 0;
+                for (auto it = count.constBegin(); it != count.constEnd(); ++it) {
+                    totalGot += it.value();
+                }
+                lastReward = totalGot;
+                rn = totalGot;
                 for (auto it = count.constBegin(); it != count.constEnd(); ++it) {
                     const QString n2 = heroNames().value(it.key());
                     pretty += QStringLiteral("%1(%2)x%3 ")
                                   .arg(it.key()).arg(n2).arg(it.value());
                 }
                 Logger::log(QString("百鬼夜行自动投豆: 本轮碎片 %1 个：%2")
-                    .arg(rn).arg(pretty.trimmed()));
+                    .arg(rn).arg(pretty.isEmpty() ? QStringLiteral("（无）")
+                                                  : pretty.trimmed()));
             }
         }
         Logger::log(QString("百鬼夜行自动投豆: 结束，共点击 %1 次，战果 %2 个，优先式神命中 %3 次")

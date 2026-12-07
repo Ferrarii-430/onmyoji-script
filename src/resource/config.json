@@ -766,7 +766,7 @@
                 "key": "leadMs",
                 "label": "提前量(ms)",
                 "control": "number",
-                "value": 120,
+                "value": 260,
                 "decimals": 0,
                 "min": 0,
                 "max": 1200,
