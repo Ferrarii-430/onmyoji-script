@@ -232,9 +232,18 @@ file(COPY ${CMAKE_SOURCE_DIR}/src/injection/
 # 只要游戏/脚本仍持有它，构建目录里的这份就被系统锁定，configure 阶段的 file(COPY)
 # 直接覆盖会报 "Permission denied" 而中断配置。这里先在批量拷贝中排除 hook 目录，
 # 再在构建阶段用 copy_if_different 单独拷贝——内容未变化时会跳过，避免覆盖被占用的文件。
+# config.json 排除在无条件拷贝之外：它是用户在界面里随时会改的运行配置，
+# 每次 configure 都拿源码里的模板覆盖，会把刚配好的优先队列冲掉。
+# 只在构建目录里还没有时才初始化一份。
 file(COPY ${CMAKE_SOURCE_DIR}/src/resource/
         DESTINATION ${CMAKE_BINARY_DIR}/src/resource/
-        PATTERN "hook" EXCLUDE)
+        PATTERN "hook" EXCLUDE
+        PATTERN "config.json" EXCLUDE)
+
+if(NOT EXISTS ${CMAKE_BINARY_DIR}/src/resource/config.json)
+    file(COPY ${CMAKE_SOURCE_DIR}/src/resource/config.json
+            DESTINATION ${CMAKE_BINARY_DIR}/src/resource/)
+endif()
 
 # ------------------------------
 # Qt 自动复制依赖 (Qt 6.5+)
