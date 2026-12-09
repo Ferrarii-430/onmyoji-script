@@ -43,6 +43,10 @@ namespace {
     // 视觉判定已停用：颜色/像素无法给出 id，改为全部走内存定位
     constexpr bool kUseVisionClick = false;
     // 行走路径的世界 x 两端（来自 EffectGhostStartPos / EffectGhostEndPos）
+    // 真实坐标 → 屏幕的线性映射：rx ∈ [kRxLeft, kRxRight] 对应屏幕 [0, W]
+    // 数值来自 PAIR2 实测（最左约 -1537、最右约 -706），先给保守区间，跑完按日志微调
+    constexpr double kRxLeft  = -1600.0;
+    constexpr double kRxRight = -600.0;
     constexpr double kPathStartX = 95.0;
     constexpr double kPathEndX   = -161.05;
     constexpr int  kAutoThrowMax   = 30;      // 兜底上限；实际按豆子数放宽
@@ -224,6 +228,7 @@ namespace {
     struct GwLiveSnap {
         QHash<uint32_t, QPair<double, double>> tg;
         QHash<uint32_t, double> mul;
+        QHash<uint32_t, double> rx;     // 真实世界 x（0 = 无）
         QVector<ItemHit> items;
         QStringList rewards;
         int bean = 0;
@@ -295,6 +300,7 @@ namespace {
 
         out.tg.clear();
         out.mul.clear();
+        out.rx.clear();
         out.items.clear();
         out.rewards.clear();
 
@@ -304,6 +310,7 @@ namespace {
             if (!t.heroId) continue;
             out.tg.insert(t.heroId, { t.prog, t.age });
             out.mul.insert(t.heroId, t.mul);
+            if (t.rx != 0.0f) out.rx.insert(t.heroId, t.rx);
         }
         const uint32_t m = qMin(view->itemCount, (uint32_t)GW_LIVE_ITEM_CAP);
         for (uint32_t i = 0; i < m; ++i) {
@@ -1093,8 +1100,15 @@ bool executeGhostWalkScan()
                 // 再加上 1.2% 画幅的左偏，落点会整体压到式神左侧点空。
                 const double leadSec = leadMs / 1000.0;
                 const double wxPred = wx + vWorld * leadSec;
-                int sx = static_cast<int>(W * (wxPred - kPathEndX)
+                const double rx = live.rx.value(wantId, 0.0);
+                int sx;
+                if (rx != 0.0 && rx > kRxLeft - 400.0 && rx < kRxRight + 400.0) {
+                    // 真实坐标：位置本身已是最新，再叠提前量会点过头
+                    sx = static_cast<int>(W * (rx - kRxLeft) / (kRxRight - kRxLeft));
+                } else {
+                    sx = static_cast<int>(W * (wxPred - kPathEndX)
                                               / (kPathStartX - kPathEndX));
+                }
                 sx = qBound(3, sx, static_cast<int>(W) - 4);
                 const int yPct = cfg.clickYPercent + (QRandomGenerator::global()->bounded(7) - 3);
                 const int sy = qBound(2, static_cast<int>(Hh * yPct / 100),
@@ -1124,8 +1138,8 @@ bool executeGhostWalkScan()
                 lastClickId = wantId;
                 Logger::log(QString("百鬼夜行自动投豆: 砸 %1 %2 进度%3 屏幕(%4,%5) y=%6% %7%8")
                     .arg(heroLabel(wantId))
-                    .arg(haveX ? QString("x=%1 真实").arg(realX, 0, 'f', 1)
-                               : QString("存活%1s").arg(ageWanted, 0, 'f', 1))
+                    .arg(rx != 0.0 ? QString("rx=%1").arg(rx, 0, 'f', 1)
+                                   : QString("存活%1s").arg(ageWanted, 0, 'f', 1))
                     .arg(prog, 0, 'f', 2)
                     .arg(screenPt.x()).arg(screenPt.y()).arg(yPct).arg(detail)
                     .arg(mul < 0.99

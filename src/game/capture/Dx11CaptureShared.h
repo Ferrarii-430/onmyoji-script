@@ -130,7 +130,7 @@ struct Dx11EntityShared {
 #define GW_LIVE_TARGET_CAP 64
 #define GW_LIVE_ITEM_CAP   16
 #define GW_LIVE_REWARD_CAP 32
-#define GW_LIVE_BYTES      (52 + GW_LIVE_TARGET_CAP * 16 + GW_LIVE_ITEM_CAP * 24 + GW_LIVE_REWARD_CAP * 4)
+#define GW_LIVE_BYTES      (52 + GW_LIVE_TARGET_CAP * 20 + GW_LIVE_ITEM_CAP * 24 + GW_LIVE_REWARD_CAP * 4)
 
 #pragma pack(push, 4)
 struct GwLiveTarget {
@@ -138,6 +138,7 @@ struct GwLiveTarget {
     float    prog;
     float    age;
     float    mul;
+    float    rx;      // 真实世界 x（FairModelPosDict），0 = 无
 };
 struct GwLiveItem {
     float    x;
