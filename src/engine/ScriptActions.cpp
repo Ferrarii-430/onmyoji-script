@@ -447,7 +447,7 @@ void ScriptActions::processAndShowImage(const QString& imagePath)
         m_showImageCallback(imagePath, cv::Mat());
         return;
     }
-    emit requestShowImage(imagePath);
+    emit requestShowImage(imagePath, cv::Mat());
 }
 
 const QString& ScriptActions::memoryResultKey()
@@ -485,6 +485,12 @@ QString ScriptActions::saveResultAndShow(const cv::Mat& resultImg)
         Logger::log(QString("结果图写入失败: %1，回退为内存回显").arg(savePath));
     }
 
+    if (resultImg.empty()) {
+        // 截图失败时上游可能传空图：这时候回显只会得到一条「memory:// 无法加载」，
+        // 直接跳过，不打扰界面。
+        return QString();
+    }
+
     // 关闭持久化：结果图只存内存，回显走内存 key，省去每次识别的磁盘读写。
     // 图像必须随回调一起送出：worker 线程的实例与 UI 线程的 instance() 不是同一个对象，
     // UI 侧再调 memoryResultImage() 只会拿到空图。
@@ -492,7 +498,8 @@ QString ScriptActions::saveResultAndShow(const cv::Mat& resultImg)
     if (m_showImageCallback) {
         m_showImageCallback(memoryResultKey(), m_memoryResultImage);
     } else {
-        emit requestShowImage(memoryResultKey());
+        // 同线程场景也必须把图带上：UI 再调 instance() 拿到的是空缓存
+        emit requestShowImage(memoryResultKey(), m_memoryResultImage);
     }
     return memoryResultKey();
 }

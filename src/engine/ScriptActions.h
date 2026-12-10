@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <functional>
 #include <opencv2/core/mat.hpp>
+#include "src/engine/CvMatMeta.h"
 #include <vector>
 
 #include "src/vision/YOLODetector.h"
@@ -217,7 +218,7 @@ public:
     void releaseMemoryResult();
 
 signals:
-    void requestShowImage(const QString& imagePath);
+    void requestShowImage(const QString& imagePath, const cv::Mat& image);
 
 private:
     ScriptActions() = default;

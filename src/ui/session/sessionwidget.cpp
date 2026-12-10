@@ -290,7 +290,9 @@ sessionwidget::sessionwidget(QWidget *parent) :
     // UI 线程内的动作层信号：编辑器里手动测试步骤时结果图直接回显到本标签页。
     // 任务线程有各自独立的 ScriptActions 实例，不会触发这里。
     connect(&ScriptActions::instance(), &ScriptActions::requestShowImage,
-            this, [this](const QString& path) { showOpenCVIdentifyImage(path); });
+            this, [this](const QString& path, const cv::Mat& img) {
+                showOpenCVIdentifyImage(path, img);
+            });
 
     //设置DPI感知
     DPIHelper::SetProcessDPIAwareness();

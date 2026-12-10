@@ -3,6 +3,8 @@
 #include <cmath>
 #include <utility>
 
+#include <QDebug>
+
 #include <opencv2/imgcodecs.hpp>
 
 #include "src/core/AppPaths.h"
@@ -158,7 +160,7 @@ cv::Mat captureGameWindow()
                                            ? static_cast<double>(clientW) / winImg.cols
                                            : 0.0;
 
-            Logger::log(QString("[截图诊断] 截图 %1x%2（比例 %3）| 客户区 %4x%5（比例 %6，÷截图 %7）| 窗口 %8x%9 | DPI %10x | %11")
+            qDebug() << QString("[截图诊断] 截图 %1x%2（比例 %3）| 客户区 %4x%5（比例 %6，÷截图 %7）| 窗口 %8x%9 | DPI %10x | %11")
                             .arg(winImg.cols)
                             .arg(winImg.rows)
                             .arg(QString::number(captureAspect, 'f', 4))
@@ -170,7 +172,7 @@ cv::Mat captureGameWindow()
                             .arg(windowH)
                             .arg(QString::number(DPIHelper::GetWindowDPIScaling(hwnd), 'f', 2))
                             .arg(aspectOff ? QStringLiteral("⚠ 非 16:9（同一 ROI 百分比在其他画幅下会框到不同位置）")
-                                           : QStringLiteral("16:9")));
+                                           : QStringLiteral("16:9"));
         }
     }
 

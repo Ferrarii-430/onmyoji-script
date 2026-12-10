@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDateTime>
+#include <QDebug>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -34,10 +35,12 @@
 #include "src/vision/GhostMotion.h"
 
 using core::waitWithEventProcessing;
+using core::waitRandomWithEventProcessing;
 
 namespace scenarios {
 
 namespace {
+    ScriptActions& actions = ScriptActions::instance();
     // 行走阶段自动投豆：检测到移动式神就点最左侧那只
     constexpr bool kAutoThrow      = true;
     // 视觉判定已停用：颜色/像素无法给出 id，改为全部走内存定位
@@ -45,8 +48,12 @@ namespace {
     // 行走路径的世界 x 两端（来自 EffectGhostStartPos / EffectGhostEndPos）
     // 真实坐标 → 屏幕的线性映射：rx ∈ [kRxLeft, kRxRight] 对应屏幕 [0, W]
     // 数值来自 PAIR2 实测（最左约 -1537、最右约 -706），先给保守区间，跑完按日志微调
-    constexpr double kRxLeft  = -1600.0;
-    constexpr double kRxRight = -600.0;
+    // 由 11 组实测 (rx, prog) 拟合：rx = 68.4 - 189.4 * prog
+    //   prog=0（右边缘入画） -> rx =  68.4
+    //   prog=1（左边缘离场） -> rx = -121.0
+    constexpr double kRxLeft  = -121.0;
+    constexpr double kRxRight = 68.4;
+    constexpr bool   kUseRxClick = true;
     constexpr double kPathStartX = 95.0;
     constexpr double kPathEndX   = -161.05;
     constexpr int  kAutoThrowMax   = 30;      // 兜底上限；实际按豆子数放宽
@@ -369,6 +376,7 @@ namespace {
 // heroId 为 DLL 侧邻近归属参考值（0x100=256 等常量会污染），仅供观察。
 bool executeGhostWalkScan()
 {
+    QString screenshotPath = AppPaths::instance().screenshotPath();
     auto& scanner = Dx11EntityScanner::instance();
 
     DWORD pid = GameWindow::instance().currentPid();
@@ -576,6 +584,56 @@ bool executeGhostWalkScan()
         // 押注已就绪：只提示，不代按。手动点开始时机由你控制，
         // 脚本此时已拿到名单和豆子数，点下去就能正常接管投豆。
         Logger::log(QStringLiteral("百鬼夜行自动投豆: 押注已就绪，可以点击【开始】了"));
+
+        waitWithEventProcessing(2000);
+
+        if (actions.ocrRecognizesAndClick("开始", 0.7, true, QRectF(69.6, 68.7, 30.4, 31.3), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty()) {
+            Logger::log(QString("无法识别点击【开始】"));
+            return false;
+        }
+
+        waitRandomWithEventProcessing(1700,200);
+
+        //拖拽把5改成10：模板定位数字按钮，取中心点后向右拖动约整宽的 30%
+        const auto numBtnMatches = actions.opencvFindAll(screenshotPath + "ghost-walk-num-btn.png", 0.55, true);
+        qDebug() << QString("百鬼夜行: 数字按钮模板命中 %1 个").arg(numBtnMatches.size());
+        if (numBtnMatches.empty())
+        {
+            Logger::log(QString("未找到数字按钮，跳过拖拽"));
+        }
+        else
+        {
+            const OpenCvMatch& btn = numBtnMatches.front();   // 结果按分数降序，取最优
+            const cv::Size captureSize = GameWindow::instance().lastCaptureSize();
+            qDebug() << QString("百鬼夜行: 数字按钮中心 (%1,%2) 分数 %3 截图 %4x%5")
+                .arg(btn.center.x).arg(btn.center.y)
+                .arg(btn.score, 0, 'f', 2)
+                .arg(captureSize.width).arg(captureSize.height);
+
+            if (captureSize.width <= 0 || captureSize.height <= 0)
+            {
+                Logger::log(QString("拖拽失败: 截图尺寸无效"));
+                return false;
+            }
+
+            // 中心点像素 -> 百分比，向右拖约整宽的 30%，终点夹在画面内
+            const double fromX = 100.0 * btn.center.x / captureSize.width;
+            const double fromY = 100.0 * btn.center.y / captureSize.height;
+            const double toX = qMin(fromX + 30.0, 99.0);
+            // 按下点不变，松开点向上随机偏移最多 10%
+            const double upOffset = QRandomGenerator::global()->bounded(10.0);
+            const double toY = fromY - upOffset;
+            qDebug() << QString("百鬼夜行: 拖拽 (%1,%2)% -> (%3,%4)% 向上偏移 %5%")
+                .arg(fromX, 0, 'f', 2).arg(fromY, 0, 'f', 2)
+                .arg(toX, 0, 'f', 2).arg(toY, 0, 'f', 2)
+                .arg(upOffset, 0, 'f', 2);
+            if (actions.swipeBetweenPoints(QPointF(fromX, fromY), QPointF(toX, toY),
+                                           SETTING_CONFIG.getMouseControlMode(), 500).isEmpty())
+            {
+                Logger::log(QString("滑动失败"));
+                return false;
+            }
+        }
 
         // 押注结束后要等一会儿才开走，这里主动等，别让任务提前结束
         QElapsedTimer waitWalk;
@@ -1102,7 +1160,7 @@ bool executeGhostWalkScan()
                 const double wxPred = wx + vWorld * leadSec;
                 const double rx = live.rx.value(wantId, 0.0);
                 int sx;
-                if (rx != 0.0 && rx > kRxLeft - 400.0 && rx < kRxRight + 400.0) {
+                if (kUseRxClick && rx != 0.0 && rx > -500.0 && rx < 500.0) {
                     // 真实坐标：位置本身已是最新，再叠提前量会点过头
                     sx = static_cast<int>(W * (rx - kRxLeft) / (kRxRight - kRxLeft));
                 } else {

@@ -7,6 +7,7 @@
 #include <atomic>
 
 #include <opencv2/core/mat.hpp>
+#include "src/engine/CvMatMeta.h"
 
 #include "src/core/ProfileStore.h"
 #include "src/game/GameContext.h"
@@ -96,6 +97,6 @@ private:
 };
 
 // 内存回显的结果图通过队列信号跨线程传递，必须先声明元类型
-Q_DECLARE_METATYPE(cv::Mat)
+
 
 #endif // TASKRUNNER_H

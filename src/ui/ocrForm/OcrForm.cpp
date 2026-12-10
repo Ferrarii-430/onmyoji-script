@@ -6,6 +6,7 @@
 
 #include "OcrForm.h"
 
+#include <QDebug>
 #include <QFileDialog>
 #include <QJsonObject>
 #include <QMessageBox>
@@ -242,7 +243,7 @@ void OcrForm::onCaptureImageClicked()
                                        ? static_cast<double>(clientW) / winImg.cols
                                        : 0.0;
 
-        Logger::log(QString("[截图诊断] 截图 %1x%2（比例 %3）| 客户区 %4x%5（比例 %6，÷截图 %7）| 窗口 %8x%9 | DPI %10x | "
+        qDebug() << QString("[截图诊断] 截图 %1x%2（比例 %3）| 客户区 %4x%5（比例 %6，÷截图 %7）| 窗口 %8x%9 | DPI %10x | "
                             "ROI(%11,%12,%13,%14)% -> 像素(%15,%16,%17,%18) | %19")
                         .arg(winImg.cols)
                         .arg(winImg.rows)
@@ -263,7 +264,7 @@ void OcrForm::onCaptureImageClicked()
                         .arg(pixW)
                         .arg(pixH)
                         .arg(aspectOff ? QStringLiteral("⚠ 画幅非 16:9")
-                                       : QStringLiteral("画幅 16:9")));
+                                       : QStringLiteral("画幅 16:9"));
     }
 }
 
