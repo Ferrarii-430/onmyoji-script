@@ -569,10 +569,11 @@ void GameWindow::clickInWindow(const cv::Point& clickPoint, const QString& click
     }
 
     // 带上下文标注点击对象（YOLO标签/OCR文字/OpenCV模板/ROI区域），便于从日志判断点了什么
-    if (success) {
-        Logger::log(clickContext.isEmpty()
-                        ? QString("点击成功")
-                        : QString("点击成功: %1").arg(clickContext));
+    // 上下文为空表示调用方自己会打更精确的日志（如百鬼投豆），这里不重复输出
+    if (success && clickContext.isEmpty()) {
+        // 静默
+    } else if (success) {
+        Logger::log(QString("点击成功: %1").arg(clickContext));
     } else {
         Logger::log(clickContext.isEmpty()
                         ? QString("点击失败")

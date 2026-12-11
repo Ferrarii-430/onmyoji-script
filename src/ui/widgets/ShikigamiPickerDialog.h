@@ -20,13 +20,14 @@ class ShikigamiPickerDialog : public QDialog
 {
 public:
     // csv: 已选中的式神 id（逗号分隔，靠前优先）
-    explicit ShikigamiPickerDialog(const QString& csv, QWidget* parent = nullptr);
+    explicit ShikigamiPickerDialog(const QString& csv, QWidget* parent = nullptr,
+                                   bool itemsOnly = false);
 
     // 按当前优先级顺序输出 id csv
     QString selectedCsv() const;
 
 private:
-    void loadShikigami();
+    void loadShikigami(bool itemsOnly);
     void ensureSelected(const QString& id);
     void applyFilter(const QString& text);
     void syncRemoveButton();
@@ -36,4 +37,5 @@ private:
     QListWidget* m_picked = nullptr;
     QPushButton* m_removeBtn = nullptr;
     QHash<QString, QString> m_nameById;   // id -> 名称
+    bool m_itemsOnly = false;
 };

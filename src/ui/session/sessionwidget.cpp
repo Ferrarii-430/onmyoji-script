@@ -868,6 +868,10 @@ void sessionwidget::showSystemConfigForm(const QString &configId)
         form->addRow(QStringLiteral("阵容配置"), entryRow);
     }
 
+    // 控件登记表：visibleWhen 需要按 key 找到依赖项的下拉框
+    QHash<QString, QWidget*> fieldWidgets;
+    QHash<QString, QComboBox*> combos;
+
     for (const QJsonValue &val : systemConfig) {
         const QJsonObject field = val.toObject();
         const QString key = field["key"].toString();
@@ -884,6 +888,7 @@ void sessionwidget::showSystemConfigForm(const QString &configId)
         auto *fieldLayout = new QVBoxLayout(fieldWidget);
         fieldLayout->setContentsMargins(0, 0, 0, 0);
         fieldLayout->setSpacing(4);
+        fieldWidgets.insert(key, fieldWidget);
 
         if (control == "number") {
             if (field.value("decimals").toInt(0) <= 0) {
@@ -969,6 +974,7 @@ void sessionwidget::showSystemConfigForm(const QString &configId)
             combo->setCurrentText(currentValue.toString());
             connect(combo, &QComboBox::currentTextChanged, this,
                     [=](const QString &v) { saveSystemConfigOverride(configId, key, v); });
+            combos.insert(key, combo);
             fieldLayout->addWidget(combo);
         } else if (control == "shikigamiPriority") {
             // 优先式神：点击弹窗选择（左侧全量+搜索，右侧拖拽排序）
@@ -1021,6 +1027,57 @@ void sessionwidget::showSystemConfigForm(const QString &configId)
                 emit profilesChanged(configId);
             });
             fieldLayout->addWidget(row);
+        } else if (control == "itemPriority") {
+            // 优先式神：点击弹窗选择（左侧全量+搜索，右侧拖拽排序）
+            auto* row = new QWidget(fieldWidget);
+            auto* rowLayout = new QHBoxLayout(row);
+            rowLayout->setContentsMargins(0, 0, 0, 0);
+            rowLayout->setSpacing(6);
+
+            auto* summary = new QLabel(row);
+            summary->setWordWrap(true);
+            summary->setStyleSheet(QStringLiteral("color:#374151;"));
+
+            const QString csv = currentValue.toString();
+            auto renderSummary = [summary](const QString& v) {
+                if (v.isEmpty()) {
+                    summary->setText(QStringLiteral("未选择（该模式不砸道具）"));
+                    return;
+                }
+                QStringList parts;
+                for (const QString& one : v.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+                    parts << shishenLabel(one.trimmed());
+                }
+                summary->setText(QStringLiteral("已选 %1 只：%2")
+                                     .arg(parts.size()).arg(parts.join(QStringLiteral(" → "))));
+            };
+            renderSummary(csv);
+
+            auto* pickBtn = new QPushButton(QStringLiteral("选择…"), row);
+            pickBtn->setCursor(Qt::PointingHandCursor);
+            rowLayout->addWidget(summary, 1);
+            rowLayout->addWidget(pickBtn);
+
+            connect(pickBtn, &QPushButton::clicked, this, [this, configId, key, summary]() {
+                const QString cur = getSystemConfigValue(configId, key, QString()).toString();
+                ShikigamiPickerDialog dialog(cur, this, true);
+                if (dialog.exec() != QDialog::Accepted) {
+                    return;
+                }
+                const QString picked = dialog.selectedCsv();
+                // 优先列表需要执行期读取，直接写回 config.json（不走本标签页覆盖值）
+                updateSystemConfigValue(AppPaths::instance().configPath(), configId, key, picked);
+                QStringList parts;
+                for (const QString& one : picked.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+                    parts << shishenLabel(one.trimmed());
+                }
+                summary->setText(parts.isEmpty()
+                    ? QStringLiteral("未选择（该模式不砸道具）")
+                    : QStringLiteral("已选 %1 只：%2").arg(parts.size())
+                          .arg(parts.join(QStringLiteral(" → "))));
+                emit profilesChanged(configId);
+            });
+            fieldLayout->addWidget(row);
         } else if (control == "input") {
             // 文本输入：QLineEdit
             auto *edit = new QLineEdit(fieldWidget);
@@ -1043,6 +1100,28 @@ void sessionwidget::showSystemConfigForm(const QString &configId)
         }
 
         form->addRow(label, fieldWidget);
+
+        // 条件显示：visibleWhen 指定依赖哪个下拉、哪些取值下可见。
+        // 必须放在 addRow 之后 —— label 是 addRow 创建的，要一起隐藏，
+        // 否则会出现「标题还在、控件没了」的残行。
+        const QJsonObject vw = field.value("visibleWhen").toObject();
+        if (!vw.isEmpty()) {
+            const QString depKey = vw.value("key").toString();
+            QStringList vals;
+            for (const QJsonValue &vv : vw.value("values").toArray())
+                vals << vv.toString();
+            if (QComboBox *dep = combos.value(depKey)) {
+                QWidget *rowLabel = form->labelForField(fieldWidget);
+                auto apply = [fieldWidget, rowLabel, dep, vals]() {
+                    const bool vis = vals.contains(dep->currentText());
+                    fieldWidget->setVisible(vis);
+                    if (rowLabel) rowLabel->setVisible(vis);
+                };
+                apply();
+                connect(dep, &QComboBox::currentTextChanged, fieldWidget,
+                        [apply](const QString &) { apply(); });
+            }
+        }
     }
 
     scrollArea->setWidget(formContainer);

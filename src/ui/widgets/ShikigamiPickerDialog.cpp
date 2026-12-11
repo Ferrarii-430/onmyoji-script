@@ -37,10 +37,12 @@ QString displayText(const QString& id, const QString& name)
 }
 } // namespace
 
-ShikigamiPickerDialog::ShikigamiPickerDialog(const QString& csv, QWidget* parent)
+ShikigamiPickerDialog::ShikigamiPickerDialog(const QString& csv, QWidget* parent, bool itemsOnly)
     : QDialog(parent)
 {
-    setWindowTitle(QStringLiteral("配置优先级队列"));
+    m_itemsOnly = itemsOnly;
+    setWindowTitle(itemsOnly ? QStringLiteral("配置道具优先级")
+                             : QStringLiteral("配置优先级队列"));
     resize(760, 540);
 
     auto* root = new QVBoxLayout(this);
@@ -67,7 +69,7 @@ ShikigamiPickerDialog::ShikigamiPickerDialog(const QString& csv, QWidget* parent
     m_all->setSelectionMode(QAbstractItemView::SingleSelection);
     m_all->setSelectionBehavior(QAbstractItemView::SelectRows);
     left->addWidget(m_all, 1);
-    loadShikigami();          // 必须在 m_all 建好之后，否则 QListWidgetItem 拿到空父控件
+    loadShikigami(itemsOnly); // 必须在 m_all 建好之后，否则 QListWidgetItem 拿到空父控件
     body->addLayout(left, 1);
 
     // 中：添加按钮
@@ -145,8 +147,21 @@ ShikigamiPickerDialog::ShikigamiPickerDialog(const QString& csv, QWidget* parent
     syncRemoveButton();
 }
 
-void ShikigamiPickerDialog::loadShikigami()
+void ShikigamiPickerDialog::loadShikigami(bool itemsOnly)
 {
+    if (itemsOnly) {
+        // 道具优先级只需要那六个道具，不加载式神
+        const QStringList keys = { QStringLiteral("bingdong"), QStringLiteral("jiansu"),
+                                   QStringLiteral("jiasu"), QStringLiteral("up"),
+                                   QStringLiteral("haoyouup"), QStringLiteral("douzi") };
+        for (const QString& id : keys) {
+            auto* item = new QListWidgetItem(displayText(id, QString()));
+            item->setData(kIdRole, id);
+            m_all->addItem(item);
+        }
+        return;
+    }
+
     QFile f(QCoreApplication::applicationDirPath()
             + QStringLiteral("/src/resource/shishen.json"));
     if (!f.open(QIODevice::ReadOnly)) {

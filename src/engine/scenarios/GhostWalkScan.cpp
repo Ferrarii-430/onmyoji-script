@@ -80,9 +80,11 @@ namespace {
     struct GwCfg {
         QVector<uint32_t> ids;      // 仅式神部分，兼容旧逻辑
         QVector<PrioEntry> prio;    // 完整优先列表（式神 + 道具混排）
-        QString afterHit = QStringLiteral("等待下一个目标");
         int clickYPercent = 80;
         int leadMs = 260;
+        QString runMode = QStringLiteral("优先级模式");   // 优先级/稀有度/队首
+        int rarityMin = 4;                                // 2:N 3:R 4:SR 5:SSR 6:SP
+        QStringList itemPrio;                             // 道具优先顺序（仅稀有度/队首模式）
     };
 
     static QString itemLabel(const QString& key)
@@ -140,18 +142,31 @@ namespace {
             }
         }
         QString priorityStr;
+        QString itemPrioStr;
         for (const QJsonValue& v : sc) {
             const QJsonObject o = v.toObject();
             const QString k = o.value(QStringLiteral("key")).toString();
             if (k == QLatin1String("priorityNames")) {
                 priorityStr = o.value(QStringLiteral("value")).toString();
-            } else if (k == QLatin1String("afterHit")) {
-                const QString v2 = o.value(QStringLiteral("value")).toString();
-                if (!v2.isEmpty()) cfg.afterHit = v2;
             } else if (k == QLatin1String("clickYPercent")) {
                 cfg.clickYPercent = qBound(20, o.value(QStringLiteral("value")).toInt(80), 95);
             } else if (k == QLatin1String("leadMs")) {
                 cfg.leadMs = qBound(0, o.value(QStringLiteral("value")).toInt(260), 1200);
+            } else if (k == QLatin1String("runMode")) {
+                const QString v2 = o.value(QStringLiteral("value")).toString();
+                if (v2 == QStringLiteral("稀有度模式") || v2 == QStringLiteral("队首模式"))
+                    cfg.runMode = v2;
+                else
+                    cfg.runMode = QStringLiteral("优先级模式");
+            } else if (k == QLatin1String("rarityMin")) {
+                const QString v2 = o.value(QStringLiteral("value")).toString();
+                if (v2 == QStringLiteral("N")) cfg.rarityMin = 2;
+                else if (v2 == QStringLiteral("R")) cfg.rarityMin = 3;
+                else if (v2 == QStringLiteral("SR")) cfg.rarityMin = 4;
+                else if (v2 == QStringLiteral("SSR")) cfg.rarityMin = 5;
+                else if (v2 == QStringLiteral("SP")) cfg.rarityMin = 6;
+            } else if (k == QLatin1String("itemPriority")) {
+                itemPrioStr = o.value(QStringLiteral("value")).toString();
             }
         }
 
@@ -195,7 +210,49 @@ namespace {
                 Logger::log(QString("百鬼夜行自动投豆: 无法识别的优先项 <%1>").arg(t));
             }
         }
+
+        // 道具优先级（稀有度/队首模式）：只认道具类型，式神项忽略
+        const auto itemAlias2 = [&]() {
+            static const QHash<QString, QString> m = {
+                { QStringLiteral("冻结"), QStringLiteral("bingdong") },
+                { QStringLiteral("减速"), QStringLiteral("jiansu") },
+                { QStringLiteral("加速撒豆"), QStringLiteral("jiasu") },
+                { QStringLiteral("概率up"), QStringLiteral("up") },
+                { QStringLiteral("好友概率up"), QStringLiteral("haoyouup") },
+                { QStringLiteral("获取豆子"), QStringLiteral("douzi") },
+            };
+            return m;
+        }();
+        for (const QString& one : itemPrioStr.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+            const QString t = one.trimmed();
+            if (t.isEmpty()) continue;
+            QString key = t;
+            if (itemAlias2.contains(t)) key = itemAlias2.value(t);
+            static const QStringList keys = { QStringLiteral("bingdong"), QStringLiteral("jiansu"),
+                                              QStringLiteral("jiasu"), QStringLiteral("up"),
+                                              QStringLiteral("haoyouup"), QStringLiteral("douzi") };
+            if (keys.contains(key) && !cfg.itemPrio.contains(key)) cfg.itemPrio << key;
+        }
         return cfg;
+    }
+
+    // 式神稀有度：2:N 3:R 4:SR 5:SSR 6:SP（shishen.json 的 rarity 字段）
+    static int heroRarity(uint32_t id)
+    {
+        static const QHash<uint32_t, int> table = []() {
+            QHash<uint32_t, int> m;
+            QFile f(QCoreApplication::applicationDirPath()
+                    + QStringLiteral("/src/resource/shishen.json"));
+            if (!f.open(QIODevice::ReadOnly)) return m;
+            const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+            for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
+                const int r = it.value().toObject()
+                                 .value(QStringLiteral("rarity")).toInt();
+                if (r > 0) m.insert(it.key().toUInt(), r);
+            }
+            return m;
+        }();
+        return table.value(id, 0);
     }
 
     // 帧坐标 → 屏幕坐标（用于画标记与 SendInput）
@@ -223,7 +280,7 @@ namespace {
         if (GetClientRect(h, &rc)) {
             gw.setLastCaptureSize(cv::Size(rc.right - rc.left, rc.bottom - rc.top));
         }
-        gw.clickInWindow(cv::Point(cp.x, cp.y), QStringLiteral("百鬼投豆"));
+        gw.clickInWindow(cv::Point(cp.x, cp.y), QString());
 
         detail = QStringLiteral("客户区(%1,%2) 模式=%3")
                      .arg(cp.x).arg(cp.y)
@@ -365,6 +422,26 @@ namespace {
         return table;
     }
 
+    // 式神 id → 稀有度（shishen.json 的 rarity 字段，数字越大越稀有）
+    static QHash<uint32_t, int> heroRarities()
+    {
+        static const QHash<uint32_t, int> table = []() {
+            QHash<uint32_t, int> m;
+            QFile f(QCoreApplication::applicationDirPath()
+                    + QStringLiteral("/src/resource/shishen.json"));
+            if (!f.open(QIODevice::ReadOnly)) {
+                return m;
+            }
+            const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+            for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
+                m.insert(it.key().toUInt(),
+                         it.value().toObject().value(QStringLiteral("rarity")).toInt());
+            }
+            return m;
+        }();
+        return table;
+    }
+
     constexpr int kWaitRoundStartMs = 120000;  // 等待回合开始上限
     constexpr int kCollectRoundMs   = 8000;    // 收集阶段上限（名单一次即完整，短采后即汇总）
     constexpr int kEmptyEndStreak   = 2;       // 连续空帧判回合结束
@@ -397,6 +474,16 @@ bool executeGhostWalkScan()
         }
         Logger::log(QString("百鬼夜行扫描: hook DLL 已注入，开始等待扫描线程出帧"));
     }
+
+    Logger::log(QString("开始任务：【百鬼夜行】"));
+    // ---- 阶段 0: 点击进入----
+    if (actions.opencvRecognizesAndClick(screenshotPath + "ghost-walk-enter-btn.png", 0.65, true, false, ClickExclude{0.2, 0.2, 0.2, 0.2}).isEmpty())
+    {
+        Logger::log(QString("点击【进入】失败"));
+        return false;
+    }
+
+    waitRandomWithEventProcessing(2000, 500);
 
     // ---- 阶段 1: 等待实体出现（回合开始）----
     // 注意 waitWithEventProcessing 的谓词约定：返回 true 表示「继续等待」，
@@ -580,12 +667,84 @@ bool executeGhostWalkScan()
             return true;
         };
 
-
-        // 押注已就绪：只提示，不代按。手动点开始时机由你控制，
         // 脚本此时已拿到名单和豆子数，点下去就能正常接管投豆。
-        Logger::log(QStringLiteral("百鬼夜行自动投豆: 押注已就绪，可以点击【开始】了"));
+        Logger::log(QStringLiteral("百鬼夜行自动投豆: 押注已就绪。"));
 
-        waitWithEventProcessing(2000);
+        //进行鬼王选择：候选按界面从左到右对应 bossRoi[0..2]
+        const QRectF bossRoi[3] = {
+            {17.0, 56.5, 7.5, 16.5},
+            {46.8, 54, 7.5, 16.5},
+            {75.5, 56.5, 7.5, 16.5},
+        };
+        const auto bet = scanner.readCurrent();
+        QVector<uint32_t> cand;   // 界面顺序（左 -> 右）
+        for (int i = static_cast<int>(bet.options.size()) - 1;
+             i >= 0 && cand.size() < 3; --i) {
+            if (bet.options[i]) cand.push_back(bet.options[i]);
+        }
+        if (cand.isEmpty()) {
+            Logger::log(QStringLiteral("百鬼夜行: 未读取到鬼王候选，保持默认选择"));
+        } else {
+            QString candLine;
+            for (const uint32_t id : cand) {
+                const QString n = heroNames().value(id);
+                if (!candLine.isEmpty()) candLine += QStringLiteral(",");
+                candLine += n.isEmpty() ? QString::number(id)
+                                        : QStringLiteral("%1(%2)").arg(id).arg(n);
+            }
+
+            int pickIndex = -1;
+            QString reason;
+            // 1) 优先队列命中：按队列顺序取第一个出现在候选里的式神
+            const GwCfg cfgPick = loadGwCfg();
+            for (const PrioEntry& e : cfgPick.prio) {
+                if (e.isItem || !e.id) continue;
+                const int idx = cand.indexOf(e.id);
+                if (idx >= 0) {
+                    pickIndex = idx;
+                    reason = QStringLiteral("优先队列");
+                    break;
+                }
+            }
+            // 2) 优先队列没有：选稀有度最高的，同稀有度取第一个（最左）
+            //    shishen.json 数据不全，候选 id 查不到稀有度时直接默认第一个
+            if (pickIndex < 0) {
+                const auto rarity = heroRarities();
+                bool dataMissing = false;
+                for (const uint32_t id : cand) {
+                    if (!rarity.contains(id)) {
+                        dataMissing = true;
+                        break;
+                    }
+                }
+                if (dataMissing) {
+                    pickIndex = 0;
+                    reason = QStringLiteral("稀有度数据缺失，默认第一个");
+                } else {
+                    int best = -1;
+                    for (int i = 0; i < cand.size(); ++i) {
+                        const int r = rarity.value(cand[i]);
+                        if (r > best) {
+                            best = r;
+                            pickIndex = i;
+                        }
+                    }
+                    reason = QStringLiteral("稀有度%1最高").arg(best);
+                }
+            }
+
+            const uint32_t pickId = cand[pickIndex];
+            const QString pickName = heroNames().value(pickId, QString::number(pickId));
+            Logger::log(QString("百鬼夜行: 鬼王选择 %1(第%2个) | 候选=%3 | 原因=%4")
+                .arg(pickName).arg(pickIndex + 1).arg(candLine).arg(reason));
+
+            if (actions.clickInRoi(bossRoi[pickIndex], true).isEmpty()) {
+                Logger::log(QStringLiteral("百鬼夜行: 鬼王选择点击失败"));
+                return false;
+            }
+        }
+
+        waitRandomWithEventProcessing(1200, 500);
 
         if (actions.ocrRecognizesAndClick("开始", 0.7, true, QRectF(69.6, 68.7, 30.4, 31.3), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty()) {
             Logger::log(QString("无法识别点击【开始】"));
@@ -677,8 +836,7 @@ bool executeGhostWalkScan()
             }
             Logger::log(cfg.prio.isEmpty()
                 ? QStringLiteral("百鬼夜行自动投豆: 未配置优先项，砸最左侧（最先离场）目标")
-                : QString("百鬼夜行自动投豆: 优先顺序 %1 ｜命中后=%2")
-                      .arg(s2).arg(cfg.afterHit));
+                : QString("百鬼夜行自动投豆: 优先顺序 %1").arg(s2));
         }
         int hitsOnPriority = 0;
         QSet<uint32_t> hitDone;   // 已经砸到过的 id，不再重复作为优先目标
@@ -812,7 +970,6 @@ bool executeGhostWalkScan()
             return fast ? 400 + int(rng->bounded(60))     // 400~459ms
                         : 700 + int(rng->bounded(80));    // 700~779ms
         };
-        uint32_t stickyId = 0;      // afterHit = 继续砸同一只 时锁定它
         bool stopRun = false;
         int throwCap = kAutoThrowMax;   // 有豆子数据后按豆子数放宽，30 次根本不够一局
         while (TaskRunner::instance().isRunning() && clicks < throwCap
@@ -830,41 +987,6 @@ bool executeGhostWalkScan()
                 QHash<uint32_t, double> mulMap;              // id -> 速度倍率
                 GwLiveSnap live;
                 const bool liveOk = readGwLive(live);
-                // 道具位置换算预览（不点击，只打日志核对坐标系）。
-                // UI 坐标原点在左下、y 向上，所以 y 要翻一次；参考分辨率暂按 1280x720，
-                // 两种 y 方向都打出来，对着游戏里道具的实际位置一看就知道哪个对。
-                {
-                    static qint64 lastItemLog = 0;
-                    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-                    if (nowMs - lastItemLog > 1000) {
-                        QVector<ItemHit> items;
-                        if (readItems(items)) {
-                            lastItemLog = nowMs;
-                            HWND hw = GameWindow::instance().handle();
-                            RECT rc{};
-                            POINT org{ 0, 0 };
-                            if (IsWindow(hw) && GetClientRect(hw, &rc)
-                                && ClientToScreen(hw, &org)) {
-                                const double cw = rc.right - rc.left;
-                                const double chh = rc.bottom - rc.top;
-                                QString s;
-                                for (const auto& it : items) {
-                                    const double px = it.x / 1280.0 * cw;
-                                    const double pyUp = (720.0 - it.y) / 720.0 * chh;
-                                    const double pyDn = it.y / 720.0 * chh;
-                                    s += QString("(%1,%2,%7)->上(%3,%4)/下(%5,%6) ")
-                                         .arg(it.x, 0, 'f', 0).arg(it.y, 0, 'f', 0)
-                                         .arg(int(org.x + px)).arg(int(org.y + pyUp))
-                                         .arg(int(org.x + px)).arg(int(org.y + pyDn))
-                                         .arg(it.type);
-                                }
-                                Logger::log(QString("百鬼夜行自动投豆: 道具%1 客户区%2x%3")
-                                    .arg(s.trimmed()).arg(int(cw)).arg(int(chh)));
-                            }
-                        }
-                    }
-                }
-
                 const bool hasReal = readRealPos(rp);
                 // 表空也要放行：砸中最后一只时表会变空，命中判定必须能看到
                 if (liveOk && !live.tg.isEmpty()) {
@@ -909,11 +1031,6 @@ bool executeGhostWalkScan()
                         hitDone.insert(trackId);
                         Logger::log(QString("百鬼夜行自动投豆: 砸中 %1（已入账，进度%2）")
                             .arg(heroLabel(trackId)).arg(trackProg, 0, 'f', 2));
-                        if (cfg.afterHit == QStringLiteral("停止任务")) {
-                            stopRun = true;
-                        } else if (cfg.afterHit == QStringLiteral("继续砸同一只")) {
-                            stickyId = trackId;
-                        }
                     }
                     trackId = 0;
                     missStreak = 0;
@@ -934,11 +1051,6 @@ bool executeGhostWalkScan()
                                 hitDone.insert(trackId);   // 命中过的不再作为优先目标
                                 Logger::log(QString("百鬼夜行自动投豆: 砸中 %1（已入账，进度%2）")
                                     .arg(heroLabel(trackId)).arg(trackProg, 0, 'f', 2));
-                                if (cfg.afterHit == QStringLiteral("停止任务")) {
-                                    stopRun = true;
-                                } else if (cfg.afterHit == QStringLiteral("继续砸同一只")) {
-                                    stickyId = trackId;   // 等它再出场时优先砸它
-                                }
                             } else {
                                 // 没入账：要么砸到别的式神、要么它自己飞走了
                                 Logger::log(QString("百鬼夜行自动投豆: %1 离场未入账（进度%2）")
@@ -953,7 +1065,6 @@ bool executeGhostWalkScan()
                     }
                 }
                 if (stopRun) break;
-                if (stickyId && !tg.contains(stickyId)) stickyId = 0;   // 它已经不在场了
 
                 // ---- 选目标：按优先列表逐项找第一个「当前可用」的 ----
                 // 列表混排式神和道具类型，谁在前就先处理谁：
@@ -962,8 +1073,49 @@ bool executeGhostWalkScan()
                 uint32_t wantId = 0;
                 ItemHit itemPick;
                 bool hasItemPick = false;
-                if (stickyId && tg.contains(stickyId)) {
-                    wantId = stickyId;
+
+                // 三种运行模式共用「道具优先」这一段：按 itemPrio 顺序找第一类有货的，
+                // 每类里挑最靠左的（x 最小 = 最先飞出去，最值得砸）
+                auto pickItem = [&]() -> bool {
+                    if (cfg.itemPrio.isEmpty()) return false;
+                    QVector<ItemHit> itemsNow;
+                    if (liveOk && !live.items.isEmpty()) itemsNow = live.items;
+                    else if (!readItems(itemsNow)) return false;
+                    for (const QString& k : cfg.itemPrio) {
+                        for (const ItemHit& it : itemsNow) {
+                            if (it.type != k) continue;
+                            if (!hasItemPick || it.x < itemPick.x) {
+                                itemPick = it;
+                                hasItemPick = true;
+                            }
+                        }
+                        if (hasItemPick) return true;
+                    }
+                    return false;
+                };
+
+                // 最左侧（进度最大）的一只，队首/稀有度模式用
+                auto leftmost = [&](bool rarityFilter) -> uint32_t {
+                    uint32_t best = 0;
+                    double bestProg = -1.0;
+                    for (auto it = tg.constBegin(); it != tg.constEnd(); ++it) {
+                        if (hitDone.contains(it.key())) continue;
+                        if (rewardIds.contains(QString::number(it.key()))) continue;
+                        if (rarityFilter && heroRarity(it.key()) < cfg.rarityMin) continue;
+                        if (it.value().first > bestProg) {
+                            bestProg = it.value().first;
+                            best = it.key();
+                        }
+                    }
+                    return best;
+                };
+
+                if (cfg.runMode == QStringLiteral("队首模式")) {
+                    // 先道具，再一直砸最左那只
+                    if (!pickItem()) wantId = leftmost(false);
+                } else if (cfg.runMode == QStringLiteral("稀有度模式")) {
+                    // 先道具，再砸达到稀有度要求里最左的一只
+                    if (!pickItem()) wantId = leftmost(true);
                 } else if (!cfg.prio.isEmpty()) {
                     QVector<ItemHit> itemsNow;
                     bool itemsOk = false;
@@ -1251,7 +1403,33 @@ bool executeGhostWalkScan()
         }
         Logger::log(QString("百鬼夜行自动投豆: 结束，共点击 %1 次，战果 %2 个，优先式神命中 %3 次")
             .arg(clicks).arg(lastReward).arg(hitsOnPriority));
+
+        waitRandomWithEventProcessing(2000, 200);
+
+        //点击退出
+        QString savePathReceiveRewards;
+
+        // 随机生成 0 或 1
+        if (QRandomGenerator::global()->bounded(2) == 0)
+        {
+            savePathReceiveRewards = actions.clickInRoi(QRectF(93.7, 14.7, 4.9, 57), true);
+        }else
+        {
+            savePathReceiveRewards = actions.clickInRoi(QRectF(7.5, 20.8, 4.5, 57), true);
+        }
+
+        if (!savePathReceiveRewards.isEmpty())
+        {
+            Logger::log(QString("点击【碎片奖励】成功"));
+        }else
+        {
+            //这里不需要重试
+            return false;
+        }
     }
+
+    //结束后 等待2秒
+    waitRandomWithEventProcessing(2000, 200);
 
     return TaskRunner::instance().isRunning();
 }
