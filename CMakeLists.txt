@@ -127,6 +127,8 @@ add_executable(qtTest WIN32
         src/engine/scenarios/BorderBreakthrough.h
         src/engine/scenarios/Budokai.cpp
         src/engine/scenarios/Budokai.h
+        src/engine/scenarios/NarrowDomain.cpp
+        src/engine/scenarios/NarrowDomain.h
         src/engine/scenarios/SixGates.cpp
         src/engine/scenarios/SixGates.h
         src/engine/scenarios/SuperGhostKing.cpp

@@ -71,6 +71,29 @@
         ]
     },
     {
+        "id": "C3A7D2E1-5F84-4B69-9C0A-NARROWDOMAIN",
+        "name": "系统方案-狭间暗域",
+        "visible": false,
+        "type": "system",
+        "tip": "狭间暗域系统方案，具体流程待补充。",
+        "steps": [
+            {
+                "identifyErrorHandle": "next",
+                "imagePath": null,
+                "jumpStepsId": null,
+                "ocrText": null,
+                "offsetTime": null,
+                "randomClick": true,
+                "randomWait": null,
+                "score": 0.55,
+                "stepsId": "C3A7D2E2-b290-4245-9076-56695uND001",
+                "taskName": "狭间暗域",
+                "time": null,
+                "type": "SYSTEM_NARROW_DOMAIN"
+            }
+        ]
+    },
+    {
         "id": "D942C666-2449-41P2-A484-044486E39P13",
         "name": "系统方案-御魂副本",
         "visible": true,
