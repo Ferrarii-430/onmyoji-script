@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>479</width>
-    <height>760</height>
+    <height>796</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -42,7 +42,7 @@
      <x>80</x>
      <y>80</y>
      <width>291</width>
-     <height>620</height>
+     <height>656</height>
     </rect>
    </property>
   </widget>
@@ -50,7 +50,7 @@
    <property name="geometry">
     <rect>
      <x>130</x>
-     <y>715</y>
+     <y>751</y>
      <width>221</width>
      <height>23</height>
     </rect>

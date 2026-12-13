@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>291</width>
-    <height>620</height>
+    <height>656</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -19,7 +19,7 @@
      <x>0</x>
      <y>0</y>
      <width>291</width>
-     <height>614</height>
+     <height>650</height>
     </rect>
    </property>
    <layout class="QFormLayout" name="formLayout">
@@ -146,6 +146,43 @@
      </layout>
     </item>
     <item row="4" column="0">
+     <widget class="QLabel" name="roiImportExportLabel">
+      <property name="toolTip">
+       <string>在剪贴板与输入框之间复制点击区域数值（百分比）</string>
+      </property>
+      <property name="text">
+       <string>区域导入/导出</string>
+      </property>
+     </widget>
+    </item>
+    <item row="4" column="1">
+     <layout class="QHBoxLayout" name="roiImportExportLayout">
+      <property name="spacing">
+       <number>8</number>
+      </property>
+      <item>
+       <widget class="QToolButton" name="btnExportRoi">
+        <property name="toolTip">
+         <string>复制当前区域到剪贴板，格式：76.5, 0.0, 23.5, 8.9</string>
+        </property>
+        <property name="text">
+         <string>导出区域</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QToolButton" name="btnImportRoi">
+        <property name="toolTip">
+         <string>从剪贴板读取区域，支持各是x,x,x,x</string>
+        </property>
+        <property name="text">
+         <string>导入区域</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </item>
+    <item row="5" column="0">
      <widget class="QLabel" name="errorHandleLabel">
       <property name="toolTip">
        <string>点击失败（截图失败或区域无效）时的处理方式</string>
@@ -155,20 +192,20 @@
       </property>
      </widget>
     </item>
-    <item row="4" column="1">
+    <item row="5" column="1">
      <widget class="QComboBox" name="errorHandleBox"/>
     </item>
-    <item row="5" column="0">
+    <item row="6" column="0">
      <widget class="QLabel" name="stepInputLabel">
       <property name="text">
        <string>跳转步骤</string>
       </property>
      </widget>
     </item>
-    <item row="5" column="1">
+    <item row="6" column="1">
      <widget class="QComboBox" name="stepInputBox"/>
     </item>
-    <item row="6" column="0">
+    <item row="7" column="0">
      <widget class="QLabel" name="autoCancelCollabLabel">
       <property name="toolTip">
        <string>开启后本步骤点击前自动扫描协作邀请弹窗并点击关闭，避免点到弹窗上（仅当前步骤生效，非全局）</string>
@@ -178,32 +215,32 @@
       </property>
      </widget>
     </item>
-    <item row="6" column="1">
+    <item row="7" column="1">
      <widget class="QCheckBox" name="autoCancelCollabCheckBox">
       <property name="text">
        <string/>
       </property>
      </widget>
     </item>
-    <item row="7" column="0">
+    <item row="8" column="0">
      <widget class="QLabel" name="previewLabel">
       <property name="text">
        <string>预览</string>
       </property>
      </widget>
     </item>
-    <item row="7" column="1">
+    <item row="8" column="1">
      <layout class="QHBoxLayout" name="previewBtnLayout">
       <property name="spacing">
        <number>8</number>
       </property>
-      <item>
-       <widget class="QToolButton" name="btnUploadImage">
-        <property name="text">
-         <string>上传图片查看区域</string>
-        </property>
-       </widget>
-      </item>
+<!--      <item>-->
+<!--       <widget class="QToolButton" name="btnUploadImage">-->
+<!--        <property name="text">-->
+<!--         <string>上传图片查看区域</string>-->
+<!--        </property>-->
+<!--       </widget>-->
+<!--      </item>-->
       <item>
        <widget class="QToolButton" name="btnCaptureImage">
         <property name="toolTip">
@@ -216,7 +253,7 @@
       </item>
      </layout>
     </item>
-    <item row="8" column="0" colspan="2">
+    <item row="9" column="0" colspan="2">
      <widget class="RoiPreviewWidget" name="roiPreview" native="true">
       <property name="sizePolicy">
        <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
@@ -238,7 +275,7 @@
       </property>
      </widget>
     </item>
-    <item row="9" column="0" colspan="2">
+    <item row="10" column="0" colspan="2">
      <spacer name="bottomSpacer">
       <property name="orientation">
        <enum>Qt::Vertical</enum>

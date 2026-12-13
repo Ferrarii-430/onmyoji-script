@@ -4,10 +4,13 @@
 
 #include "RoiClickForm.h"
 
-#include <QFileDialog>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QJsonObject>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QUuid>
+#include <cmath>
 #include <opencv2/imgproc.hpp>
 
 #include "src/core/Logger.h"
@@ -16,6 +19,47 @@
 #include "src/game/GameWindow.h"
 #include "src/game/capture/CaptureService.h"
 #include "src/ui/ocrForm/RoiPreviewWidget.h"
+
+namespace {
+
+constexpr int kRoiValueCount = 4;
+
+// 解析剪贴板文本为区域百分比（x, y, w, h）。除导出格式 "76.5, 0.0, 23.5, 8.9" 外，
+// 也兼容带括号的 "(76.5, 0.0, 23.5, 8.9)"、中文标点，以及直接粘贴
+// QRectF(76.5, 0.0, 23.5, 8.9) 这类代码片段。
+bool parseRoiPercentText(const QString &text, double (&values)[kRoiValueCount])
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("(-?\\d+(?:\\.\\d+)?)\\s*[，,]\\s*"
+                       "(-?\\d+(?:\\.\\d+)?)\\s*[，,]\\s*"
+                       "(-?\\d+(?:\\.\\d+)?)\\s*[，,]\\s*"
+                       "(-?\\d+(?:\\.\\d+)?)"));
+
+    const QRegularExpressionMatch match = pattern.match(text);
+    if (!match.hasMatch()) {
+        return false;
+    }
+
+    for (int i = 0; i < kRoiValueCount; ++i) {
+        bool ok = false;
+        values[i] = match.captured(i + 1).toDouble(&ok);
+        if (!ok || !std::isfinite(values[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 导入值统一夹到有效范围，越界时按图片边界裁剪
+void clampRoiValues(double (&values)[kRoiValueCount])
+{
+    values[0] = qBound(0.0, values[0], 100.0);
+    values[1] = qBound(0.0, values[1], 100.0);
+    values[2] = qBound(0.0, values[2], 100.0 - values[0]);
+    values[3] = qBound(0.0, values[3], 100.0 - values[1]);
+}
+
+} // namespace
 
 RoiClickForm::RoiClickForm(QWidget *parent) :
     QWidget(parent), ui(new Ui::RoiClickForm) {
@@ -31,8 +75,9 @@ RoiClickForm::RoiClickForm(QWidget *parent) :
     ui->errorHandleBox->addItem("重试","retry");
     ui->errorHandleBox->setCurrentIndex(ui->errorHandleBox->findData("break"));
 
-    connect(ui->btnUploadImage, &QToolButton::clicked, this, &RoiClickForm::onUploadImageClicked);
     connect(ui->btnCaptureImage, &QToolButton::clicked, this, &RoiClickForm::onCaptureImageClicked);
+    connect(ui->btnExportRoi, &QToolButton::clicked, this, &RoiClickForm::onExportRoiClicked);
+    connect(ui->btnImportRoi, &QToolButton::clicked, this, &RoiClickForm::onImportRoiClicked);
     connect(ui->roiXBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &RoiClickForm::updateRoiPreview);
     connect(ui->roiYBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &RoiClickForm::updateRoiPreview);
     connect(ui->roiWBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &RoiClickForm::updateRoiPreview);
@@ -117,27 +162,6 @@ void RoiClickForm::updateRoiPreview()
                                   ui->roiHBox->value());
 }
 
-void RoiClickForm::onUploadImageClicked()
-{
-    const QString fileName = QFileDialog::getOpenFileName(
-        this,
-        tr("选择参考图片"),
-        QString(),
-        tr("图片文件 (*.png *.jpg *.jpeg *.bmp)"));
-    if (fileName.isEmpty()) {
-        return;
-    }
-
-    const QPixmap pix(fileName);
-    if (pix.isNull()) {
-        QMessageBox::warning(this, tr("打开失败"), tr("无法加载所选图片。"));
-        return;
-    }
-
-    ui->roiPreview->setImage(pix);
-    updateRoiPreview();
-}
-
 void RoiClickForm::onCaptureImageClicked()
 {
     if (!GameWindow::instance().locate()) {
@@ -161,6 +185,47 @@ void RoiClickForm::onCaptureImageClicked()
     ui->roiPreview->setImage(QPixmap::fromImage(qimg.copy()));
     updateRoiPreview();
     Logger::log(QString("已获取游戏截图作为预览底图：%1x%2").arg(winImg.cols).arg(winImg.rows));
+}
+
+void RoiClickForm::onExportRoiClicked()
+{
+    // 与 BorderBreakthrough 中 QRectF(x, y, w, h) 的参数顺序一致，便于直接粘贴复用
+    const QString text = QStringLiteral("%1, %2, %3, %4")
+                             .arg(ui->roiXBox->value(), 0, 'f', 1)
+                             .arg(ui->roiYBox->value(), 0, 'f', 1)
+                             .arg(ui->roiWBox->value(), 0, 'f', 1)
+                             .arg(ui->roiHBox->value(), 0, 'f', 1);
+    QGuiApplication::clipboard()->setText(text);
+    Logger::log(QString("已导出点击区域到剪贴板：%1").arg(text));
+}
+
+void RoiClickForm::onImportRoiClicked()
+{
+    double values[kRoiValueCount] = {0.0, 0.0, 100.0, 100.0};
+    if (!parseRoiPercentText(QGuiApplication::clipboard()->text(), values)) {
+        QMessageBox::warning(this, tr("导入区域失败"),
+                             tr("剪贴板内容不是有效的区域格式。\n"
+                                "支持：76.5, 0.0, 23.5, 8.9 或 (76.5, 0.0, 23.5, 8.9)"));
+        return;
+    }
+    clampRoiValues(values);
+
+    // 阻断 valueChanged 回环，四个数值填完后统一刷新一次预览
+    const QSignalBlocker bx(ui->roiXBox);
+    const QSignalBlocker by(ui->roiYBox);
+    const QSignalBlocker bw(ui->roiWBox);
+    const QSignalBlocker bh(ui->roiHBox);
+    ui->roiXBox->setValue(values[0]);
+    ui->roiYBox->setValue(values[1]);
+    ui->roiWBox->setValue(values[2]);
+    ui->roiHBox->setValue(values[3]);
+    updateRoiPreview();
+
+    Logger::log(QString("已从剪贴板导入点击区域：%1, %2, %3, %4")
+                    .arg(values[0], 0, 'f', 1)
+                    .arg(values[1], 0, 'f', 1)
+                    .arg(values[2], 0, 'f', 1)
+                    .arg(values[3], 0, 'f', 1));
 }
 
 void RoiClickForm::initStepInputBoxSelect(QString configId, const QString &stepsId)

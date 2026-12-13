@@ -213,6 +213,11 @@ public:
     // 取最近一次缓存的结果图（无缓存返回空 Mat）；返回深拷贝，调用方可安全使用
     cv::Mat memoryResultImage() const;
 
+    // 进程级最近一张结果图（线程安全）。
+    // 内存回显的图存在「当前线程」的实例里，而 UI 在线程外取不到；
+    // 界面兜底显示时用这个，避免出现「memory:// 无法加载」。
+    static cv::Mat lastResultImage();
+
     // 释放内存回显缓存。任务结束时调用：线程局部实例常驻到线程退出，
     // 不主动释放会让一张整屏大小的结果图跟着线程一直占着内存
     void releaseMemoryResult();

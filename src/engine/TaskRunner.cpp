@@ -344,11 +344,16 @@ QString TaskRunner::executeStep(const QJsonObject& step)
     // 识别类步骤：直接执行一次，不做重试。
     auto recognizeWithRetry = [this](const std::function<QString()>& recognize) -> QString {
         const QString path = recognize();
-        if (!path.isNull()) {
-            emit showImage(path);
-            return path;
+        if (path.isNull()) {
+            return QString();
         }
-        return QString();
+        // 关闭持久化时识别结果返回的是内存 key，结果图已经随 showImageData 带着图像送出。
+        // 这里若再按「磁盘路径」回显一次，界面会收到一个没有图像的 memory:// key，
+        // 取不到图就显示「加载失败」（日志表现为 无法加载图片: "memory://debug_match_result"）。
+        if (path != ScriptActions::memoryResultKey()) {
+            emit showImage(path);
+        }
+        return path;
     };
 
     switch (type) {

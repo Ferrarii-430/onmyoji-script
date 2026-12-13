@@ -1,5 +1,7 @@
 #include "ShikigamiPickerDialog.h"
 
+#include "src/game/ShishenTable.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QHBoxLayout>
@@ -162,19 +164,11 @@ void ShikigamiPickerDialog::loadShikigami(bool itemsOnly)
         return;
     }
 
-    QFile f(QCoreApplication::applicationDirPath()
-            + QStringLiteral("/src/resource/shishen.json"));
-    if (!f.open(QIODevice::ReadOnly)) {
-        return;
-    }
-    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
-    for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
-        const QString id = it.key();
-        const QString name = it.value().toObject()
-                                 .value(QStringLiteral("name")).toString();
-        m_nameById.insert(id, name);
-
-        auto* item = new QListWidgetItem(displayText(id, name), m_all);
+    // 统一数据源：兼容 shishenV36.json（数组 + level）与旧 shishen.json（对象 + rarity）
+    for (const shishen::Entry& e : shishen::all()) {
+        const QString id = QString::number(e.id);
+        m_nameById.insert(id, e.name);
+        auto* item = new QListWidgetItem(displayText(id, e.name), m_all);
         item->setData(kIdRole, id);
     }
     m_all->sortItems();

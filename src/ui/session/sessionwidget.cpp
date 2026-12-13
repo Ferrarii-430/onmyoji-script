@@ -1805,10 +1805,15 @@ void sessionwidget::showOpenCVIdentifyImage(const QString& savePath,
     }
 
     if (img.empty()) {
-        // 本线程内的回显（编辑器测试步骤）：persistScreenshot 关闭时结果图
-        // 只存在当前线程实例的缓存里，用内存 key 直接取
         if (savePath == ScriptActions::memoryResultKey()) {
+            // 1) 同线程（编辑器测试步骤）：本线程实例的缓存
             img = ScriptActions::instance().memoryResultImage();
+            // 2) 跨线程（任务线程发起）：实例是线程局部的，只能用进程级缓存
+            if (img.empty()) {
+                img = ScriptActions::lastResultImage();
+                qWarning() << "[回显] 结果图未随信号送达，改用进程级缓存:"
+                           << (img.empty() ? "仍然为空" : "已取到");
+            }
         } else {
             img = vision::imreadQt(savePath);
         }

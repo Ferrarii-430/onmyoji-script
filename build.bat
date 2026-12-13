@@ -22,12 +22,16 @@ setlocal enabledelayedexpansion
 REM ---------- 参数解析 ----------
 set "DO_BUILD=0"
 set "DO_CLEAN=0"
+set "USE_TEMPLATE=0"
 set "VERSION="
 for %%A in (%*) do (
     if /i "%%A"=="build" (
         set "DO_BUILD=1"
     ) else if /i "%%A"=="clean" (
         set "DO_CLEAN=1"
+    ) else if /i "%%A"=="template" (
+        REM 打包时用源码模板的 config.json（发布用），默认打当前配置
+        set "USE_TEMPLATE=1"
     ) else (
         set "VERSION=%%A"
     )
@@ -164,6 +168,21 @@ if "%DO_BUILD%"=="1" (
 
 echo [信息] 构建目录: %CMAKE_BUILD_DIR%
 
+REM ---------- 合并配置模板 ----------
+REM 源码的 config.json 是模板：新增/删除的配置项要同步到构建目录，
+REM 但用户在界面里调过的值必须保留。merge-config.exe 按 key 递归合并
+REM （C++ 实现，随构建产出，不再依赖 Python 环境）。
+if exist "%CMAKE_BUILD_DIR%\merge-config.exe" (
+    if exist "%CMAKE_BUILD_DIR%\src\resource\config.json" (
+        "%CMAKE_BUILD_DIR%\merge-config.exe" "%SRC_RESOURCE%\config.json" "%CMAKE_BUILD_DIR%\src\resource\config.json"
+        if errorlevel 1 (
+            echo [警告] 配置合并失败，将直接使用构建目录现有配置
+        )
+    )
+) else (
+    echo [警告] 未找到 %CMAKE_BUILD_DIR%\merge-config.exe，跳过配置合并
+)
+
 REM ---------- 准备打包暂存目录 ----------
 if "%DO_CLEAN%"=="1" (
     echo [信息] 清空旧打包目录: %BUILD_DIR%
@@ -287,6 +306,21 @@ if exist "%BUILD_OUT%\src\resource\log\dx11_log.txt" del /f /q "%BUILD_OUT%\src\
 if exist "%BUILD_OUT%\src\resource\log\app_log.txt" del /f /q "%BUILD_OUT%\src\resource\log\app_log.txt" >nul 2>nul
 if exist "%BUILD_OUT%\src\resource\log\app_log.1.txt" del /f /q "%BUILD_OUT%\src\resource\log\app_log.1.txt" >nul 2>nul
 if exist "%BUILD_OUT%\src\resource\log\app_log.2.txt" del /f /q "%BUILD_OUT%\src\resource\log\app_log.2.txt" >nul 2>nul
+REM config.json 特殊处理：xcopy 带过去的是源码模板，需要按打包用途覆盖
+REM   默认 —— 用构建目录里的当前配置（用户调好的队列/模式一起进包）
+REM   template —— 保留模板（对外发布，不带个人配置）
+if "%USE_TEMPLATE%"=="0" (
+    if exist "%CMAKE_BUILD_DIR%\src\resource\config.json" (
+        copy /y "%CMAKE_BUILD_DIR%\src\resource\config.json" "%BUILD_OUT%\src\resource\config.json" >nul
+        if errorlevel 1 ( echo [错误] 复制 config.json 失败 & exit /b 1 )
+        echo [信息] 已用当前配置覆盖模板: src\resource\config.json
+    ) else (
+        echo [警告] 构建目录没有 config.json，包内将使用源码模板
+    )
+) else (
+    echo [信息] 按 template 模式打包：使用源码模板 config.json
+)
+
 REM 确保运行时可写目录存在
 if not exist "%BUILD_OUT%\src\resource\thumbnail" mkdir "%BUILD_OUT%\src\resource\thumbnail"
 if not exist "%BUILD_OUT%\src\resource\log" mkdir "%BUILD_OUT%\src\resource\log"
@@ -316,6 +350,7 @@ for %%F in (
     "src\resource\classes.txt"
     "src\resource\onmyoji-yolo-v5.onnx"
     "src\resource\yolo_label_catalog.json"
+    "src\resource\shishenV36.json"
     "src\resource\hook\libdx11_hook.dll"
     "src\resource\PaddleOCR\PP-OCRv6_small_det_onnx.onnx"
     "src\resource\PaddleOCR\ch_ppocr_mobile_v2.0_cls_infer.onnx"

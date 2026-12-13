@@ -30,6 +30,7 @@
 #include "src/game/capture/Dx11HookCapture.h"
 #include "src/game/capture/Dx11CaptureShared.h"
 #include "src/game/capture/Dx11EntityScanner.h"
+#include "src/game/ShishenTable.h"
 #include "src/platform/ClickMarker.h"
 #include "src/core/SettingManager.h"
 #include "src/vision/GhostMotion.h"
@@ -239,20 +240,8 @@ namespace {
     // 式神稀有度：2:N 3:R 4:SR 5:SSR 6:SP（shishen.json 的 rarity 字段）
     static int heroRarity(uint32_t id)
     {
-        static const QHash<uint32_t, int> table = []() {
-            QHash<uint32_t, int> m;
-            QFile f(QCoreApplication::applicationDirPath()
-                    + QStringLiteral("/src/resource/shishen.json"));
-            if (!f.open(QIODevice::ReadOnly)) return m;
-            const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
-            for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
-                const int r = it.value().toObject()
-                                 .value(QStringLiteral("rarity")).toInt();
-                if (r > 0) m.insert(it.key().toUInt(), r);
-            }
-            return m;
-        }();
-        return table.value(id, 0);
+        // N=2 R=3 SR=4 SSR=5 SP=6 UR=7（UR 视为高于 SP）
+        return shishen::rarities().value(id, 0);
     }
 
     // 帧坐标 → 屏幕坐标（用于画标记与 SendInput）
@@ -403,23 +392,8 @@ namespace {
     // 式神 id → 名字（src/resource/shishen.json，278 条，进程内只读一次）
     static QHash<uint32_t, QString> heroNames()
     {
-        static const QHash<uint32_t, QString> table = []() {
-            QHash<uint32_t, QString> m;
-            QFile f(QCoreApplication::applicationDirPath()
-                    + QStringLiteral("/src/resource/shishen.json"));
-            if (!f.open(QIODevice::ReadOnly)) {
-                return m;
-            }
-            const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
-            for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
-                const QString name = it.value().toObject().value(QStringLiteral("name")).toString();
-                if (!name.isEmpty()) {
-                    m.insert(it.key().toUInt(), name);
-                }
-            }
-            return m;
-        }();
-        return table;
+        // 统一由 ShishenTable 加载（兼容 shishenV36.json 与旧 shishen.json）
+        return shishen::names();
     }
 
     // 式神 id → 稀有度（shishen.json 的 rarity 字段，数字越大越稀有）

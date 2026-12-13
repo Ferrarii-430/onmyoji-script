@@ -6,10 +6,12 @@
 
 #include "OcrForm.h"
 
+#include <QClipboard>
 #include <QDebug>
-#include <QFileDialog>
+#include <QGuiApplication>
 #include <QJsonObject>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <cmath>
 #include <windows.h>
 #include <opencv2/imgproc.hpp>
@@ -23,6 +25,47 @@
 #include "src/platform/DPIHelper.h"
 #include "RoiPreviewWidget.h"
 //TODO form窗体模板
+
+namespace {
+
+constexpr int kRoiValueCount = 4;
+
+// 解析剪贴板文本为区域百分比（x, y, w, h）。除导出格式 "76.5, 0.0, 23.5, 8.9" 外，
+// 也兼容带括号的 "(76.5, 0.0, 23.5, 8.9)"、中文标点，以及直接粘贴
+// QRectF(76.5, 0.0, 23.5, 8.9) 这类代码片段。
+bool parseRoiPercentText(const QString &text, double (&values)[kRoiValueCount])
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("(-?\\d+(?:\\.\\d+)?)\\s*[，,]\\s*"
+                       "(-?\\d+(?:\\.\\d+)?)\\s*[，,]\\s*"
+                       "(-?\\d+(?:\\.\\d+)?)\\s*[，,]\\s*"
+                       "(-?\\d+(?:\\.\\d+)?)"));
+
+    const QRegularExpressionMatch match = pattern.match(text);
+    if (!match.hasMatch()) {
+        return false;
+    }
+
+    for (int i = 0; i < kRoiValueCount; ++i) {
+        bool ok = false;
+        values[i] = match.captured(i + 1).toDouble(&ok);
+        if (!ok || !std::isfinite(values[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 导入值统一夹到有效范围，越界时按图片边界裁剪
+void clampRoiValues(double (&values)[kRoiValueCount])
+{
+    values[0] = qBound(0.0, values[0], 100.0);
+    values[1] = qBound(0.0, values[1], 100.0);
+    values[2] = qBound(0.0, values[2], 100.0 - values[0]);
+    values[3] = qBound(0.0, values[3], 100.0 - values[1]);
+}
+
+} // namespace
 
 OcrForm::OcrForm(QWidget *parent) :
     QWidget(parent), ui(new Ui::OcrForm) {
@@ -40,8 +83,9 @@ OcrForm::OcrForm(QWidget *parent) :
 
     ui->spinScoreBox->setValue(0.55);
 
-    connect(ui->btnUploadImage, &QToolButton::clicked, this, &OcrForm::onUploadImageClicked);
     connect(ui->btnCaptureImage, &QToolButton::clicked, this, &OcrForm::onCaptureImageClicked);
+    connect(ui->btnExportRoi, &QToolButton::clicked, this, &OcrForm::onExportRoiClicked);
+    connect(ui->btnImportRoi, &QToolButton::clicked, this, &OcrForm::onImportRoiClicked);
     connect(ui->roiXBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &OcrForm::updateRoiPreview);
     connect(ui->roiYBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &OcrForm::updateRoiPreview);
     connect(ui->roiWBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &OcrForm::updateRoiPreview);
@@ -159,27 +203,6 @@ void OcrForm::setEnhanceFlagsToUi(const int flags) const
     ui->enhanceInvertBox->setChecked(ocr::hasFlag(enhance, ocr::Enhance::AutoInvert));
 }
 
-void OcrForm::onUploadImageClicked()
-{
-    const QString fileName = QFileDialog::getOpenFileName(
-        this,
-        tr("选择参考图片"),
-        QString(),
-        tr("图片文件 (*.png *.jpg *.jpeg *.bmp)"));
-    if (fileName.isEmpty()) {
-        return;
-    }
-
-    const QPixmap pix(fileName);
-    if (pix.isNull()) {
-        QMessageBox::warning(this, tr("打开失败"), tr("无法加载所选图片。"));
-        return;
-    }
-
-    ui->roiPreview->setImage(pix);
-    updateRoiPreview();
-}
-
 void OcrForm::onCaptureImageClicked()
 {
     if (!GameWindow::instance().locate()) {
@@ -266,6 +289,47 @@ void OcrForm::onCaptureImageClicked()
                         .arg(aspectOff ? QStringLiteral("⚠ 画幅非 16:9")
                                        : QStringLiteral("画幅 16:9"));
     }
+}
+
+void OcrForm::onExportRoiClicked()
+{
+    // 与 BorderBreakthrough 中 QRectF(x, y, w, h) 的参数顺序一致，便于直接粘贴复用
+    const QString text = QStringLiteral("%1, %2, %3, %4")
+                             .arg(ui->roiXBox->value(), 0, 'f', 1)
+                             .arg(ui->roiYBox->value(), 0, 'f', 1)
+                             .arg(ui->roiWBox->value(), 0, 'f', 1)
+                             .arg(ui->roiHBox->value(), 0, 'f', 1);
+    QGuiApplication::clipboard()->setText(text);
+    Logger::log(QString("已导出识别区域到剪贴板：%1").arg(text));
+}
+
+void OcrForm::onImportRoiClicked()
+{
+    double values[kRoiValueCount] = {0.0, 0.0, 100.0, 100.0};
+    if (!parseRoiPercentText(QGuiApplication::clipboard()->text(), values)) {
+        QMessageBox::warning(this, tr("导入区域失败"),
+                             tr("剪贴板内容不是有效的区域格式。\n"
+                                "支持：76.5, 0.0, 23.5, 8.9 或 (76.5, 0.0, 23.5, 8.9)"));
+        return;
+    }
+    clampRoiValues(values);
+
+    // 阻断 valueChanged 回环，四个数值填完后统一刷新一次预览
+    const QSignalBlocker bx(ui->roiXBox);
+    const QSignalBlocker by(ui->roiYBox);
+    const QSignalBlocker bw(ui->roiWBox);
+    const QSignalBlocker bh(ui->roiHBox);
+    ui->roiXBox->setValue(values[0]);
+    ui->roiYBox->setValue(values[1]);
+    ui->roiWBox->setValue(values[2]);
+    ui->roiHBox->setValue(values[3]);
+    updateRoiPreview();
+
+    Logger::log(QString("已从剪贴板导入识别区域：%1, %2, %3, %4")
+                    .arg(values[0], 0, 'f', 1)
+                    .arg(values[1], 0, 'f', 1)
+                    .arg(values[2], 0, 'f', 1)
+                    .arg(values[3], 0, 'f', 1));
 }
 
 void OcrForm::initStepInputBoxSelect(QString configId, const QString &stepsId)

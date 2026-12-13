@@ -7,15 +7,18 @@
 #include <QString>
 #include <QStringList>
 
+#include "src/core/AppPaths.h"
 #include "src/core/EventLoopUtils.h"
 #include "src/core/Logger.h"
 #include "src/core/ProfileStore.h"
 #include "src/engine/ScriptActions.h"
 #include "src/engine/TaskRunner.h"
 #include "src/game/GameWindow.h"
+#include "src/game/UiTextReader.h"
 #include "src/vision/Geometry.h"
 
 using core::waitWithEventProcessing;
+using core::waitRandomWithEventProcessing;
 
 namespace scenarios {
 
@@ -24,6 +27,10 @@ namespace {
 // 斗技界面/流程相关文案与标签，集中在此便于按实际游戏调整。
 constexpr double kOcrScore = 0.6;   // OCR 命中阈值
 constexpr double kYoloScore = 0.55; // YOLO 命中阈值
+
+// 荣誉值周上限：斗技面板上同时存在 a/2200(段位分)、a/1600、a/5000 等多个同类数值，
+// 用分母锁定荣誉值那一条（内存读取与 OCR 兜底共用）
+constexpr int kHonorMax = 4000;
 
 // 匹配对手最长等待：kMatchPollCount 次，每次 kMatchPollInterval 毫秒
 constexpr int kMatchPollInterval = 3000;
@@ -40,6 +47,7 @@ constexpr bool randomClick = true;
 
 bool executeArena()
 {
+    const QString screenshotPath = AppPaths::instance().screenshotPath();
     ScriptActions& actions = ScriptActions::instance();
     Logger::log(QString("开始执行自动挂机斗技"));
 
@@ -66,7 +74,7 @@ bool executeArena()
     }
 
     // 1. 点击「开始匹配」（部分界面按钮文案仅为「匹配」，两者都尝试）
-    QString matchClick = actions.ocrRecognizesAndClick("战", kOcrScore, randomClick, QRectF(87.5, 72, 100, 100), ocr::Enhance::All);
+    QString matchClick = actions.ocrRecognizesAndClick("战", kOcrScore, randomClick, QRectF(86.1, 75.7, 13.9, 17.5), ocr::Enhance::Upscale);
     if (matchClick.isEmpty()) {
         Logger::log(QString("未找到匹配按钮，可能不在斗技界面，结束本次执行"));
         return false;
@@ -85,7 +93,9 @@ bool executeArena()
             readied = true;
             break;
         }
-        if (!actions.ocrRecognizesAndClick("上阵", kOcrScore, randomClick, QRectF(0, 13, 13, 28), ocr::Enhance::Upscale).isEmpty()) {
+        waitWithEventProcessing(200);
+        if (!actions.opencvRecognizesAndClick(screenshotPath + "arena-auto-battle.png", 0.65, true, true).isEmpty())
+        {
             readied = true;
             break;
         }
@@ -98,52 +108,22 @@ bool executeArena()
     }
 
     // 3. 进入战斗后确保开启「自动」,如果对面是手动上场，那就不管了，挂满30s会开自动的
-    Logger::log(QString("等待进入斗技战斗"));
-    waitWithEventProcessing(8000);
     bool actionPosition = false;
     for (int i = 40 - 1; i >= 0 && TaskRunner::instance().isRunning(); --i)
     {
-        waitWithEventProcessing(5000);
-        QJsonArray isAutoData = actions.ocrRecognizes(QRectF(0, 13, 13, 28), ocr::Enhance::Upscale);
-        // OCR 未识别到文字时跳过本次轮询（QJsonArray::operator[] 越界在 Qt6 debug
-        // 构建会触发 Q_ASSERT_X 直接 abort，release 是 UB，必须先判空）
-        if (isAutoData.isEmpty()) {
-            continue;
-        }
-        //正常来说只会有一个文字，at() 是 const 版本，越界返回 Undefined 而非 abort
-        QJsonObject item = isAutoData.at(0).toObject();
-        const QString text = item["text"].toString();
-        if (text == "手动")
+        Logger::log(QString("等待进入斗技战斗...(%1/40)").arg(i+1));
+        waitWithEventProcessing(kBattlePollInterval);
+        if (!actions.clickFirstDetectionByLabels(QStringList{"battle-ready"}, kYoloScore).isEmpty())
         {
-            // box 格式: [[x1,y1],[x2,y2],[x3,y3],[x4,y4]]，ocrRecognizes 已映射回窗口坐标
-            QJsonArray box = item["box"].toArray();
-            if (box.size() == 4)
+            Logger::log(QString("已进入斗技战斗"));
+            waitWithEventProcessing(5000);
+            if (!actions.ocrRecognizesAndClick("手动", 0.5, randomClick, QRectF(1.0, 86.8, 16.5, 13.2), ocr::Enhance::All).isEmpty())
             {
-                int minX = std::numeric_limits<int>::max();
-                int minY = std::numeric_limits<int>::max();
-                int maxX = std::numeric_limits<int>::min();
-                int maxY = std::numeric_limits<int>::min();
-                for (const QJsonValue& ptVal : box)
-                {
-                    QJsonArray pt = ptVal.toArray();
-                    if (pt.size() < 2) continue;
-                    const int px = pt[0].toInt();
-                    const int py = pt[1].toInt();
-                    minX = std::min(minX, px);
-                    minY = std::min(minY, py);
-                    maxX = std::max(maxX, px);
-                    maxY = std::max(maxY, py);
-                }
-                const cv::Rect matchRect(minX, minY, maxX - minX, maxY - minY);
-                const cv::Point clickPt = randomClick
-                                              ? vision::randomPointInRect(matchRect)
-                                              : cv::Point(matchRect.x + matchRect.width / 2,
-                                                          matchRect.y + matchRect.height / 2);
-                Logger::log(QString("已经进入战斗，点击切换自动: (%1, %2)").arg(clickPt.x).arg(clickPt.y));
-                GameWindow::instance().clickInWindow(clickPt);
-                actionPosition = true;
-                break;
+                //有手动就点一下 没有不用管，反正时间到了会自动
+                Logger::log(QString("开启自动战斗"));
             }
+            actionPosition = true;
+            break;
         }
     }
     if (!actionPosition)
@@ -153,35 +133,71 @@ bool executeArena()
 
     // 4. 轮询等待战斗结束（胜利/失败结算界面），出现后点击结算继续
     bool isEnd = false;
+    bool isWin = false;
     for (int i = 0; i < kBattlePollCount && TaskRunner::instance().isRunning(); ++i) {
+        Logger::log(QString("等待战斗结束...(%1/%2)").arg(i+1).arg(kBattlePollCount));
         waitWithEventProcessing(kBattlePollInterval);
 
-        // 战斗结束结算：一次 OCR 识别，命中「生利(胜利)」或「失败」哪个就点哪个
-        const QString settled = actions.ocrRecognizesAndClickAny(QStringList{"胜利", "失败"}, kOcrScore, randomClick,
-                                                                 QRectF(16, 0, 69, 37), ocr::Enhance::Upscale);
-        if (!settled.isEmpty()) {
-            waitWithEventProcessing(2000);
-            Logger::log(QString("斗技本轮完成（结算：%1）").arg(settled == QStringLiteral("胜利") ? "胜利" : "失败"));
+        if (ScriptActions::instance().opencvContains(screenshotPath + "battle-victory.png", 0.65, true))
+        {
             isEnd = true;
-            waitWithEventProcessing(5000);
+            isWin = true;
+            break;
+        }
+
+        waitWithEventProcessing(1000);
+
+        if (ScriptActions::instance().opencvContains(screenshotPath + "battle-failure.png", 0.65, true))
+        {
+            isEnd = true;
+            isWin = false;
             break;
         }
     }
     if (!isEnd) {
         Logger::log(QString(TaskRunner::instance().isRunning()
-                                ? "等待战斗结束超时，结束本次执行"
+                                ? "等待战斗结束超时，结束任务"
                                 : "任务已停止，中止斗技流程"));
         return false;
     }
+
+    waitRandomWithEventProcessing(1200, 200);
+
+    QString path = screenshotPath + (isWin ? "battle-victory.png" : "battle-failure.png");
+    if (ScriptActions::instance().opencvRecognizesAndClick(path, 0.65, true, true).isEmpty())
+    {
+        Logger::log(QString("斗技结算失败!"));
+        return false;
+    }
+
+    Logger::log(QString("斗技本轮完成（结算：%1）").arg(isWin ? "胜利" : "失败"));
+
+    //为了下一轮正常 等待一会
+    waitWithEventProcessing(2000);
 
     return true;
 }
 
 bool getNumberOfFraction()
 {
+    // 一次性读取，不轮询、不监听：走到这里取到值就返回。
+    // 优先从内存读：荣誉值那块字太小（窗口 745x420 时字高十几像素），
+    // OCR 容易把旁边同样 a/b 格式的数值（a/2200、a/1600、a/5000）一起框进来。
+    // 分母是荣誉周上限，用它来锁定目标那条。
+    if (UiTextReader::instance().bind(GameWindow::instance().currentPid())) {
+        int cur = 0;
+        int cap = 0;
+        QString raw;
+        if (UiTextReader::instance().readFractionOnce(kHonorMax, &cur, &cap, &raw)) {
+            Logger::log(QString("当前斗技荣誉值：%1").arg(raw));
+            return cur >= cap;
+        }
+        Logger::log(QString("未读到荣誉值，回退 OCR 识别"));
+    }
+
     ScriptActions& actions = ScriptActions::instance();
     // 荣誉值区域极小（约窗口高度 3%）且为暗底亮字，开启全部增强提高识别率
-    QJsonArray fractionData = actions.ocrRecognizes(QRectF(11, 87.8, 12, 3.2), ocr::Enhance::Upscale);
+    QJsonArray fractionData = actions.ocrRecognizes(QRectF(13.0, 87.8, 10.0, 3.2), ocr::Enhance::Upscale);
     if (fractionData.empty())
     {
         return false;

@@ -66,6 +66,8 @@ add_executable(qtTest WIN32
         src/platform/DPIHelper.h
         src/platform/MouseSimulator.cpp
         src/platform/MouseSimulator.h
+        src/platform/NtdllMemory.cpp
+        src/platform/NtdllMemory.h
         src/platform/ProcessUtils.cpp
         src/platform/ProcessUtils.h
         src/platform/WindowPicker.cpp
@@ -75,7 +77,10 @@ add_executable(qtTest WIN32
         src/game/GameContext.cpp
         src/game/GameContext.h
         src/game/GameWindow.cpp
+        src/game/ShishenTable.cpp
+        src/game/UiTextReader.cpp
         src/game/GameWindow.h
+        src/game/UiTextReader.h
         src/game/capture/CaptureService.cpp
         src/game/capture/CaptureService.h
         src/game/capture/Dx11CaptureShared.h
@@ -316,3 +321,66 @@ add_custom_command(TARGET qtTest POST_BUILD
 message(STATUS "Qt prefix path: ${CMAKE_PREFIX_PATH}")
 message(STATUS "OpenCV include dirs: ${OpenCV_INCLUDE_DIRS}")
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
+
+# ------------------------------
+# 开发用命令行工具（不参与打包，不影响客户端运行环境）
+# ------------------------------
+# yys-memtool：内存查看（list / ratio / watch / scan / dump / strings），
+#              替代原先 tools/*.py，全部走 ntdll，无需 Python 环境
+add_executable(yys-memtool
+        src/tools/UiMemTool.cpp
+        src/game/UiTextReader.cpp
+        src/game/UiTextReader.h
+        src/platform/NtdllMemory.cpp
+        src/platform/NtdllMemory.h
+)
+target_link_libraries(yys-memtool PRIVATE Qt6::Core)
+# 静态链接 MinGW 运行时：构建目录里没有 libstdc++-6.dll 等，动态链接会导致工具无法启动
+target_link_options(yys-memtool PRIVATE -static-libgcc -static-libstdc++)
+# 与主程序同目录输出：直接复用同目录的 Qt6Core.dll / libwinpthread-1.dll
+set_target_properties(yys-memtool PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+# merge-config：构建期合并配置模板（源码 src/tools/MergeConfig.cpp，不依赖 Python）
+add_executable(merge-config
+        src/tools/MergeConfig.cpp
+)
+target_link_libraries(merge-config PRIVATE Qt6::Core)
+target_link_options(merge-config PRIVATE -static-libgcc -static-libstdc++)
+set_target_properties(merge-config PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+# ------------------------------
+# 资源同步 & config.json 合并（构建阶段，不依赖 Python）
+# ------------------------------
+# src/resource 下的静态资源在 configure 阶段由 file(COPY) 同步（config.json、hook 除外）。
+# 这里让该目录变化自动触发重新 configure，避免改了资源却要手动重跑 cmake。
+set_property(DIRECTORY "${CMAKE_SOURCE_DIR}"
+        PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/resource")
+
+# config.json 不能直接覆盖（用户在界面里改的值要保留），每次构建改为「模板合并」：
+# 新增/删除的配置项同步过来，用户已有的值保留，内容没变化则不写盘。
+add_custom_target(sync-config ALL
+        COMMAND "${CMAKE_BINARY_DIR}/merge-config.exe"
+                "${CMAKE_SOURCE_DIR}/src/resource/config.json"
+                "${CMAKE_BINARY_DIR}/src/resource/config.json"
+        COMMENT "同步 config.json（模板合并，保留用户配置）"
+        VERBATIM)
+add_dependencies(sync-config merge-config)
+
+# 构建目录补齐 MinGW 运行时：动态构建的 exe（主程序、merge-config 等）都需要
+# libwinpthread-1.dll，缺了会以 0xC0000135/127 直接退出，且没有任何提示。
+get_filename_component(MINGW_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+add_custom_target(copy-mingw-runtime ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${MINGW_BIN_DIR}/libwinpthread-1.dll" "${CMAKE_BINARY_DIR}/"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${MINGW_BIN_DIR}/libstdc++-6.dll" "${CMAKE_BINARY_DIR}/"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${MINGW_BIN_DIR}/libgcc_s_seh-1.dll" "${CMAKE_BINARY_DIR}/"
+        COMMENT "补齐 MinGW 运行时 DLL"
+        VERBATIM)
+
+# 先备好运行时 DLL，sync-config 里跑的 merge-config.exe 才能启动
+add_dependencies(sync-config copy-mingw-runtime)
+add_dependencies(qtTest sync-config)

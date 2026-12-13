@@ -50,7 +50,7 @@ bool openRealmAndAttack(const Detection& det)
 
     Logger::log(QString("开始点击进攻"));
     if (ScriptActions::instance()
-            .ocrRecognizesAndClick("进攻", 0.55, true, QRectF(), ocr::Enhance::Upscale)
+            .ocrRecognizesAndClick("进攻", 0.55, true, QRectF(10.0, 17.2, 81.0, 82.8), ocr::Enhance::Upscale)
             .isEmpty()) {
         Logger::log(QString("找不到可按下的攻击按钮"));
         return false;
@@ -62,16 +62,17 @@ bool openRealmAndAttack(const Detection& det)
 // 循环条件检查任务状态：点「停止」后立即中断等待，而非傻等满全部轮询
 bool surrenderBattle()
 {
+    const QString screenshotPath = AppPaths::instance().screenshotPath();
     constexpr int kEnterBattleAttempts = 18;  // 18次 * 1秒 = 18秒
     for (int attempts = 0; attempts < kEnterBattleAttempts && TaskRunner::instance().isRunning(); ++attempts) {
         waitWithEventProcessing(1000);
 
         if (ScriptActions::instance().yoloContainsLabels(0.5, {"common-exit-battle"}, false)) {
             Logger::log(QString("准备退出战斗"));
-            waitRandomWithEventProcessing(1800, 300);
+            waitRandomWithEventProcessing(1500, 200);
 
             GameWindow::instance().postKey(VK_ESCAPE);
-            waitRandomWithEventProcessing(500, 200);
+            waitRandomWithEventProcessing(500, 100);
             GameWindow::instance().postKey(VK_RETURN);
 
             Logger::log(QString("识别失败并点击"));
@@ -79,7 +80,8 @@ bool surrenderBattle()
             for (int i = 0; i < 4; ++i)
             {
                 waitWithEventProcessing(2000);
-                if (!ScriptActions::instance().ocrRecognizesAndClick("失败", 0.5, true, QRectF(), ocr::Enhance::Upscale).isEmpty()) {
+                if (ScriptActions::instance().opencvContains(screenshotPath + "battle-failure.png", 0.65, true))
+                {
                     isEnd = true;
                     break;
                 }
@@ -109,16 +111,20 @@ bool waitForBattleEnd()
         waitWithEventProcessing(5000);
 
         if (!ScriptActions::instance()
-                 .opencvRecognizesAndClick(screenshotPath + "battle_end.png", 0.65, true, true)
-                 .isEmpty()) {
+                 .opencvContains(screenshotPath + "battle_end.png", 0.65, true)) {
             qDebug() << "成功找到识别目标，完成战斗";
-            waitWithEventProcessing(6000);
-
-            // 3/6/9 次连胜可能出现额外奖励，需要再次确认结算
-            if (!ScriptActions::instance()
-                     .opencvRecognizesAndClick(screenshotPath + "battle_end.png", 0.65, true, true)
-                     .isEmpty()) {
-                waitWithEventProcessing(3000);
+            waitWithEventProcessing(2000);
+            if (ScriptActions::instance()
+                 .opencvRecognizesAndClick(screenshotPath + "battle_end.png", 0.65, true, true)
+                 .isEmpty())
+            {
+                waitWithEventProcessing(6000);
+                // 3/6/9 次连胜可能出现额外奖励，需要再次确认结算
+                if (!ScriptActions::instance()
+                         .opencvRecognizesAndClick(screenshotPath + "battle_end.png", 0.65, true, true)
+                         .isEmpty()) {
+                    waitWithEventProcessing(3000);
+                         }
             }
             return true;
         }
@@ -134,7 +140,7 @@ bool waitForBattleEnd()
 int getNumberOfTickets()
 {
     ScriptActions& actions = ScriptActions::instance();
-    QJsonArray ticketsData = actions.ocrRecognizes(QRectF(83.4, 0, 16.6, 10.4));
+    QJsonArray ticketsData = actions.ocrRecognizes(QRectF(76.5, 0.0, 23.5, 8.9), ocr::Enhance::Upscale);
     if (ticketsData.isEmpty())
     {
         qWarning() << "门票检测异常：" << ticketsData;

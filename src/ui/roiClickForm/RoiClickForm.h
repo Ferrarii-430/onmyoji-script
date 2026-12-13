@@ -28,8 +28,10 @@ public:
     QJsonObject toJson() const;
 
 private slots:
-    void onUploadImageClicked();
     void onCaptureImageClicked();
+    // 区域数值与剪贴板互转，格式：76.5, 0.0, 23.5, 8.9
+    void onExportRoiClicked();
+    void onImportRoiClicked();
     void updateRoiPreview();
 
 private:

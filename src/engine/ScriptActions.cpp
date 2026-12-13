@@ -12,6 +12,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QMutex>
+#include <QMutex>
 #include <QMutexLocker>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -423,6 +424,25 @@ cv::Rect computeOcrRoi(const cv::Mat& winImg, const QRectF& roiPercent,
 
 } // namespace
 
+namespace {
+
+// 进程级「最近一张结果图」：worker 线程的实例是线程局部的，
+// UI 线程调用 instance() 拿到的是另一个对象，缓存互相看不到。
+// 内存回显需要跨线程兜底，这里单独存一份。
+QMutex& resultCacheMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+cv::Mat& resultCache()
+{
+    static cv::Mat image;
+    return image;
+}
+
+} // namespace
+
 ScriptActions& ScriptActions::instance()
 {
     // 每线程一份，且刻意不析构：thread_local 对象在线程结束时销毁，
@@ -470,6 +490,12 @@ void ScriptActions::releaseMemoryResult()
     m_memoryResultImage.release();
 }
 
+cv::Mat ScriptActions::lastResultImage()
+{
+    QMutexLocker locker(&resultCacheMutex());
+    return resultCache().empty() ? cv::Mat() : resultCache().clone();
+}
+
 QString ScriptActions::saveResultAndShow(const cv::Mat& resultImg)
 {
     // 结果图按当前实例区分：多会话并发时，固定文件名会让两个标签页互相覆盖，
@@ -495,6 +521,13 @@ QString ScriptActions::saveResultAndShow(const cv::Mat& resultImg)
     // 图像必须随回调一起送出：worker 线程的实例与 UI 线程的 instance() 不是同一个对象，
     // UI 侧再调 memoryResultImage() 只会拿到空图。
     m_memoryResultImage = resultImg.clone();
+    {
+        QMutexLocker locker(&resultCacheMutex());
+        resultCache() = m_memoryResultImage; // 浅拷贝，与线程局部缓存共享同一块数据
+    }
+    qDebug() << QString("[回显] 内存回显 结果图=%1x%2 callback=%3")
+                    .arg(m_memoryResultImage.cols).arg(m_memoryResultImage.rows)
+                    .arg(m_showImageCallback ? 1 : 0);
     if (m_showImageCallback) {
         m_showImageCallback(memoryResultKey(), m_memoryResultImage);
     } else {
