@@ -40,6 +40,9 @@ constexpr int kMatchPollCount = 15;
 constexpr int kBattlePollInterval = 5000;
 constexpr int kBattlePollCount = 240;
 
+// 匹配成功后等待进入战斗的上限：kBattleEnterPollCount 次，每次 kBattlePollInterval 毫秒
+constexpr int kBattleEnterPollCount = 40;
+
 //是否随机点击
 constexpr bool randomClick = true;
 
@@ -108,12 +111,14 @@ bool executeArena()
     }
 
     // 3. 进入战斗后确保开启「自动」,如果对面是手动上场，那就不管了，挂满30s会开自动的
+    // 计数按正序打印（1/40 … 40/40），和下面「等待战斗结束」的风格一致；
+    // 原来倒序循环 + i+1 打出来是 40/40、39/40…，看着像倒计时，实际只是循环方向
     bool actionPosition = false;
-    for (int i = 40 - 1; i >= 0 && TaskRunner::instance().isRunning(); --i)
+    for (int i = 1; i <= kBattleEnterPollCount && TaskRunner::instance().isRunning(); ++i)
     {
-        Logger::log(QString("等待进入斗技战斗...(%1/40)").arg(i+1));
+        Logger::log(QString("等待进入斗技战斗...(%1/%2)").arg(i).arg(kBattleEnterPollCount));
         waitWithEventProcessing(kBattlePollInterval);
-        if (!actions.clickFirstDetectionByLabels(QStringList{"battle-ready"}, kYoloScore).isEmpty())
+        if (actions.yoloContainsLabels(0.5, {"common-exit-battle"}, false))
         {
             Logger::log(QString("已进入斗技战斗"));
             waitWithEventProcessing(5000);
