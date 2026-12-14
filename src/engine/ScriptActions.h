@@ -128,6 +128,13 @@ public:
                                   const QRectF& roiPercent = QRectF(),
                                   ocr::Enhance enhance = ocr::Enhance::Upscale,
                                   bool skipCollaborationGuard = false);
+    // 与 ocrRecognizesAndClick 完全一致，唯一区别在文字匹配方式：
+    // 不要求识别结果与 ocrText 完全相等，只要识别文字「包含」ocrText 即视为命中（忽略大小写与首尾空白），
+    // 用于识别结果带前缀/后缀（如「今日已获得裂变之眼：xxx」）时按子串定位点击。
+    QString ocrRecognizesAndClickContains(const QString& ocrText, double threshold, bool randomClick,
+                                          const QRectF& roiPercent = QRectF(),
+                                          ocr::Enhance enhance = ocr::Enhance::Upscale,
+                                          bool skipCollaborationGuard = false);
     // 单次 OCR 识别，多个文字按填入顺序作为优先级，命中首个即点击并返回命中的文字，
     // 全部未命中返回空。用于「只识别一次、多关键字择一点击」的场景。
     QString ocrRecognizesAndClickAny(const QStringList& ocrTexts, double threshold, bool randomClick,
@@ -152,6 +159,13 @@ public:
     bool ocrContainsText(const QString& ocrText, double threshold,
                          const QRectF& roiPercent = QRectF(),
                          ocr::Enhance enhance = ocr::Enhance::Upscale);
+
+    // 与 ocrContainsText 完全一致，唯一区别在文字匹配方式：
+    // 不要求识别结果与 ocrText 完全相等，只要识别文字「包含」ocrText（子串）即视为命中（忽略大小写与首尾空白），
+    // 用于识别结果带前缀/后缀（如「今日已获得裂变之眼：xxx」「挑战 3/5」）时判断目标是否出现。
+    bool ocrContainsSubText(const QString& ocrText, double threshold,
+                            const QRectF& roiPercent = QRectF(),
+                            ocr::Enhance enhance = ocr::Enhance::Upscale);
 
     // 按百分比区域直接点击（无任何识别）：roiPercent 为点击区域（左/上/宽/高，单位为图片尺寸的百分比 0~100），
     // randomClick 为 true 时在矩形内随机取点，否则点击矩形中心。
@@ -242,6 +256,8 @@ private:
                                          bool colorCheck, const ClickExclude& exclude);
     QString ocrRecognizesAndClickImpl(const QString& ocrText, double threshold, bool randomClick,
                                       const QRectF& roiPercent, ocr::Enhance enhance);
+    QString ocrRecognizesAndClickContainsImpl(const QString& ocrText, double threshold, bool randomClick,
+                                              const QRectF& roiPercent, ocr::Enhance enhance);
     QString ocrRecognizesAndClickAnyImpl(const QStringList& ocrTexts, double threshold, bool randomClick,
                                          const QRectF& roiPercent, ocr::Enhance enhance);
     QString ocrRecognizesAndClickNearestXImpl(const QString& ocrText, const QString& anchorText,

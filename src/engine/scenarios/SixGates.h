@@ -17,6 +17,9 @@ namespace scenarios {
     // 技能选择处理：在技能卡片的「选择」按钮中，点击与技能名称水平位置最近的一项；
     // 成功后技能等级 +1 并等待界面刷新，可在六道之门任意流程中调用
     bool selectSixGatesSkill(const QString& skillName);
+
+    // 获取当前回合数
+    int getCurrentRounds(bool isNext);
 } // namespace scenarios
 
 #endif // SIXGATES_H

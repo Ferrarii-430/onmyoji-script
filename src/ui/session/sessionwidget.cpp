@@ -1825,15 +1825,26 @@ void sessionwidget::showOpenCVIdentifyImage(const QString& savePath,
         return;
     }
 
-    // 转换为 Qt 可识别格式（BGR → RGB）
-    cv::cvtColor(img, img, cv::COLOR_BGR2RGB);
+    // 转换为 Qt 可识别格式（BGR → RGB）。
+    // 必须输出到新的 Mat：同线程回显时传入的 img 与 ScriptActions 内存缓存
+    // 共享同一块像素数据，就地转换会把缓存改写成 RGB；这帧再回显一次
+    // （测试步骤会先经 requestShowImage、再经 imagePathRequested 显示两遍）
+    // 就会二次转换，红蓝颠倒成偏蓝画面。
+    cv::Mat rgb;
+    if (img.channels() == 4) {
+        cv::cvtColor(img, rgb, cv::COLOR_BGRA2RGB);
+    } else if (img.channels() == 3) {
+        cv::cvtColor(img, rgb, cv::COLOR_BGR2RGB);
+    } else {
+        cv::cvtColor(img, rgb, cv::COLOR_GRAY2RGB);
+    }
 
-    // 封装成 QImage（不拷贝数据）
+    // 封装成 QImage（不拷贝数据，rgb 在本函数结束前始终有效）
     QImage qimg(
-        img.data,
-        img.cols,
-        img.rows,
-        static_cast<int>(img.step),
+        rgb.data,
+        rgb.cols,
+        rgb.rows,
+        static_cast<int>(rgb.step),
         QImage::Format_RGB888
     );
 

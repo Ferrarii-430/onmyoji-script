@@ -957,6 +957,84 @@ QString ScriptActions::ocrRecognizesAndClickImpl(const QString& ocrText, const d
     return savePath;
 }
 
+QString ScriptActions::ocrRecognizesAndClickContains(const QString& ocrText, const double threshold, const bool randomClick,
+                                                     const QRectF& roiPercent, const ocr::Enhance enhance,
+                                                     const bool skipCollaborationGuard)
+{
+    QString result = ocrRecognizesAndClickContainsImpl(ocrText, threshold, randomClick, roiPercent, enhance);
+    if (result.isEmpty() && m_collaborationGuardEnabled && !skipCollaborationGuard && cancelCollaborationPopup())
+    {
+        // 协作弹窗已取消，重试一次识别点击
+        result = ocrRecognizesAndClickContainsImpl(ocrText, threshold, randomClick, roiPercent, enhance);
+    }
+    return result;
+}
+
+QString ScriptActions::ocrRecognizesAndClickContainsImpl(const QString& ocrText, const double threshold, const bool randomClick,
+                                                         const QRectF& roiPercent, const ocr::Enhance enhance)
+{
+    const QString keyword = ocrText.trimmed();
+    if (keyword.isEmpty())
+    {
+        // 空关键字会命中任意文字，直接判为未识别，避免误点第一个识别结果
+        return QString();
+    }
+
+    cv::Mat winImg = capture::captureGameWindow();
+    bool hasOcrText = false;
+
+    if (winImg.empty())
+    {
+        return QString();
+    }
+
+    cv::Mat ocrImg;
+    double roiScale = 1.0;
+    bool cropped = false;
+    const cv::Rect roiRect = computeOcrRoi(winImg, roiPercent, roiScale, cropped, enhance, ocrImg);
+    if (ocrImg.empty()) {
+        ocrImg = winImg; // 无裁剪无增强：直接识别原始截图
+    }
+
+    // 裁剪模式增大 padding，给检测网络更多边缘上下文
+    QJsonObject result = vision::runRapidOCR(ocrImg, cropped ? OCR_PADDING_ROI : OCR_PADDING_FULL);
+    QString savePath;
+
+    if (!result.isEmpty()) {
+        QJsonArray dataArray = result["data"].toArray();
+
+        for (int i = 0; i < dataArray.size(); ++i) {
+            QJsonObject item = dataArray[i].toObject();
+            QString text = item["text"].toString();
+            double score = item["score"].toDouble();
+
+            // 子串匹配：识别文字包含关键字即命中，不要求完全相等
+            if (text.trimmed().contains(keyword, Qt::CaseInsensitive))
+            {
+                hasOcrText = true;
+                if (score >= threshold)
+                {
+                    savePath = ocrClickMatchedItem(winImg, item, roiRect, cropped, roiScale, randomClick);
+                    if (!savePath.isEmpty()) {
+                        break;
+                    }
+                }else
+                {
+                    qDebug() << QString("[OCR] 已识别到:" + text + " 但分数过低");
+                }
+            }
+        }
+
+        if (!hasOcrText)
+        {
+            Logger::log(QString("[OCR] 未识别到文字：" + ocrText));
+            qDebug() << result;
+        }
+    }
+
+    return savePath;
+}
+
 QString ScriptActions::ocrRecognizesAndClickAny(const QStringList& ocrTexts, const double threshold,
                                                 const bool randomClick, const QRectF& roiPercent,
                                                 const ocr::Enhance enhance, const bool skipCollaborationGuard)
@@ -1166,6 +1244,62 @@ bool ScriptActions::ocrContainsText(const QString& ocrText, const double thresho
         }
         if (item["score"].toDouble() < threshold) {
             Logger::log(QString("[OCR] 已识别到:" + ocrText + " 但分数过低"));
+            return false;
+        }
+        return true;
+    }
+
+    Logger::log(QString("[OCR] 未识别到文字：" + ocrText));
+    return false;
+}
+
+bool ScriptActions::ocrContainsSubText(const QString& ocrText, const double threshold,
+                                       const QRectF& roiPercent, const ocr::Enhance enhance)
+{
+    // 子串匹配下空目标串会命中任意文字，无意义，直接判为未命中
+    const QString keyword = ocrText.trimmed();
+    if (keyword.isEmpty()) {
+        Logger::log(QString("[OCR] 目标文字为空，直接判为未命中"));
+        return false;
+    }
+
+    cv::Mat winImg = capture::captureGameWindow();
+    if (winImg.empty())
+    {
+        return false;
+    }
+
+    // 与其他 Contains 检测保持一致：纯检测也回显本次截图，
+    // 避免等待循环里界面缩略图长时间停在旧画面
+    saveResultAndShow(winImg);
+
+    cv::Mat ocrImg;
+    double ignoredScale = 1.0;
+    bool cropped = false;
+    // 纯检测不点击，无需坐标还原，roiRect/roiScale 仅占位传参
+    const cv::Rect ignoredRoi = computeOcrRoi(winImg, roiPercent, ignoredScale, cropped, enhance, ocrImg);
+    Q_UNUSED(ignoredRoi)
+    Q_UNUSED(ignoredScale)
+    if (ocrImg.empty()) {
+        ocrImg = winImg; // 无裁剪无增强：直接识别原始截图
+    }
+
+    // 只做一次 OCR，存在「包含目标文字（子串匹配）且分数达标」的条目即返回 true
+    const QJsonObject result = vision::runRapidOCR(ocrImg, cropped ? OCR_PADDING_ROI : OCR_PADDING_FULL);
+    if (result.isEmpty()) {
+        return false;
+    }
+
+    const QJsonArray dataArray = result["data"].toArray();
+    for (int i = 0; i < dataArray.size(); ++i) {
+        const QJsonObject item = dataArray[i].toObject();
+        const QString text = item["text"].toString();
+        // 子串匹配：识别文字包含关键字即命中，不要求完全相等
+        if (!text.trimmed().contains(keyword, Qt::CaseInsensitive)) {
+            continue;
+        }
+        if (item["score"].toDouble() < threshold) {
+            Logger::log(QString("[OCR] 已识别到:" + text + " 但分数过低"));
             return false;
         }
         return true;

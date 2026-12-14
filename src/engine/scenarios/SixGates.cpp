@@ -8,6 +8,7 @@
 #include "src/utils/ScenarioHelpers.h"
 
 #include <QJsonObject>
+#include <QRandomGenerator>
 #include <QString>
 
 #include "src/core/AppPaths.h"
@@ -80,7 +81,7 @@ namespace scenarios {
             {SixGatesScene::HeartIsland, "six-gates-heart-island.png", "心之岛"},
         };
 
-        constexpr double kSceneMatchThreshold = 0.7;
+        constexpr double kSceneMatchThreshold = 0.60;
 
         // 按优先级依次匹配场景模板，命中后点击匹配框中心（关闭随机点击），返回该场景
         SixGatesScene detectSixGatesScene()
@@ -198,7 +199,27 @@ namespace scenarios {
                 }
             }
 
-            //2.其他
+            //2. 技能转换
+            if (actions.ocrContainsSubText("技能转换", 0.55, QRectF(60.9, 0.0, 39.1, 23.2), ocr::Enhance::Upscale))
+            {
+                //直接左上角退出
+                // 点击返回
+                if (actions.yoloRecognizesAndClick(0.60, false, "common-exit-yellow").isEmpty())
+                {
+                    Logger::log(QString("无法识别到【返回】按钮"));
+                    return false;
+                }
+
+                waitRandomWithEventProcessing(1200, 200);
+
+                if (actions.yoloRecognizesAndClick(0.80, false, "common-btn-yellow_confirm").isEmpty())
+                {
+                    Logger::log(QString("点击【确定】失败"));
+                    return false;
+                }
+            }
+
+            //TODO 其他
 
             return true;
         }
@@ -239,7 +260,7 @@ namespace scenarios {
                     break;
                 }
 
-                //2.其他
+                //TODO 其他
             }
 
 
@@ -454,6 +475,18 @@ namespace scenarios {
         return true;
     }
 
+    int getCurrentRounds(bool isNext)
+    {
+        if (isNext)
+        {
+            return 0;
+        } else
+        {
+            //识别当前回合减去-ROUND_TOTAL
+            return 0;
+        }
+    }
+
     bool executeSixGates()
     {
         const QString configId = currentItem.id;
@@ -497,10 +530,29 @@ namespace scenarios {
         waitRandomWithEventProcessing(1200,200);
 
         //点击开启
-        if (actions.opencvRecognizesAndClick(screenshotPath() + "turn-on.png", 0.75, false, true).isEmpty())
+        bool isNext = false;
+        if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-turn-on-v1.png", 0.75, false, true).isEmpty())
         {
             Logger::log(QString("点击【开启】失败"));
-            return false;
+            //此时可能是继续
+            if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-next.png", 0.75, false, true).isEmpty())
+            {
+                Logger::log(QString("点击【继续】失败"));
+                return false;
+            } else
+            {
+                isNext = true;
+            }
+        }
+
+        if (isNext)
+        {
+            waitRandomWithEventProcessing(2000, 200);
+            //继续模式需要多点击一次备战
+            if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-prepare-war.png", 0.75, false, true).isEmpty())
+            {
+                Logger::log(QString("点击【备战】失败"));
+            }
         }
 
         waitRandomWithEventProcessing(5000,500);
@@ -710,44 +762,37 @@ namespace scenarios {
 
         waitRandomWithEventProcessing(2000,200);
 
-        //点击确认
-        if (actions.opencvRecognizesAndClick(screenshotPath() + "confirm.png", 0.75, false, true).isEmpty())
+        if (isNext)
         {
-            Logger::log(QString("点击【确认】失败"));
-            return false;
-        }
-
-        waitRandomWithEventProcessing(2000,200);
-
-        //点击开启
-        if (actions.opencvRecognizesAndClick(screenshotPath() + "turn-on.png", 0.75, false, true).isEmpty())
-        {
-            Logger::log(QString("点击【开启】失败"));
-            return false;
-        }
-
-        waitRandomWithEventProcessing(2000,200);
-
-        //点击确认开启副本
-        if (actions.yoloContainsLabels(0.60, {"common-popup-confirm"}, false))
-        {
-            if (actions.yoloRecognizesAndClick(0.80, false, "common-btn-yellow_confirm").isEmpty())
+            //继续模式
+            // 点击返回
+            if (actions.yoloRecognizesAndClick(0.60, false, "common-exit-yellow").isEmpty())
             {
-                Logger::log(QString("无法识别到【确定】按钮"));
+                Logger::log(QString("无法识别到【返回】按钮"));
                 return false;
             }
-        }
-
-        waitRandomWithEventProcessing(2000,200);
-
-        //点击跳过
-        if (!actions.ocrRecognizesAndClick("跳过", 0.55, true, QRectF(25.5, 11.4, 7.7, 8.8), ocr::Enhance::Upscale).isEmpty())
+        } else
         {
-            Logger::log(QString("点击【跳过】"));
+            //默认模式
+            //点击确认
+            if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-confirm.png", 0.75, false, true).isEmpty())
+            {
+                Logger::log(QString("点击【确认】失败"));
+                return false;
+            }
 
             waitRandomWithEventProcessing(2000,200);
 
-            //点击确认跳过
+            //点击开启
+            if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-turn-on-v2.png", 0.75, false, true).isEmpty())
+            {
+                Logger::log(QString("点击【开启】失败"));
+                return false;
+            }
+
+            waitRandomWithEventProcessing(2000,200);
+
+            //点击确认开启副本
             if (actions.yoloContainsLabels(0.60, {"common-popup-confirm"}, false))
             {
                 if (actions.yoloRecognizesAndClick(0.80, false, "common-btn-yellow_confirm").isEmpty())
@@ -756,25 +801,46 @@ namespace scenarios {
                     return false;
                 }
             }
-        }else
-        {
-            Logger::log(QString("无需【跳过】"));
-        }
 
-        waitRandomWithEventProcessing(3000,200);
+            waitRandomWithEventProcessing(2000,200);
 
-        //选择技能：柔风抱暖
-        if (!selectSixGatesSkill("柔风抱暖"))
-        {
-            Logger::log(QString("技能选择异常"));
-            return false;
+            //点击跳过
+            if (!actions.ocrRecognizesAndClick("跳过", 0.55, true, QRectF(25.5, 11.4, 7.7, 8.8), ocr::Enhance::Upscale).isEmpty())
+            {
+                Logger::log(QString("点击【跳过】"));
+
+                waitRandomWithEventProcessing(2000,200);
+
+                //点击确认跳过
+                if (actions.yoloContainsLabels(0.60, {"common-popup-confirm"}, false))
+                {
+                    if (actions.yoloRecognizesAndClick(0.80, false, "common-btn-yellow_confirm").isEmpty())
+                    {
+                        Logger::log(QString("无法识别到【确定】按钮"));
+                        return false;
+                    }
+                }
+            }else
+            {
+                Logger::log(QString("无需【跳过】"));
+            }
+
+            waitRandomWithEventProcessing(3000,200);
+
+            //选择技能：柔风抱暖
+            if (!selectSixGatesSkill("柔风抱暖"))
+            {
+                Logger::log(QString("技能选择异常"));
+                return false;
+            }
         }
 
         //开始识别场景
-        for (int i = 0; i < ROUND_TOTAL; ++i)
+        for (int i = getCurrentRounds(isNext); i < ROUND_TOTAL; ++i)
         {
             if (roundNum == 24 && skillLevel < 4)
             {
+                //进入boss战前如果技能等级不够 则开启唤息
                 if (actions.ocrRecognizesAndClick("唤息", 0.55, false, QRectF(78.9, 71.2, 21.1, 28.8), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())
                 {
                     Logger::log(QString("无法识别到【唤息】按钮"));
@@ -840,7 +906,15 @@ namespace scenarios {
             return false;
         }
 
-        waitWithEventProcessing(6000);
+        waitWithEventProcessing(3000);
+
+        //有跳过则点一下，没有则不用管
+        if (!actions.ocrRecognizesAndClickContains("跳过", 0.55, false, QRectF(80.0, 0.0, 20.0, 13.3), ocr::Enhance::All).isEmpty())
+        {
+            Logger::log(QString("点击【跳过】"));
+        }
+
+        waitWithEventProcessing(3000);
 
         //有准备就点一下，没有则不用管
         if (!actions.yoloRecognizesAndClick(0.50, true, "battle-ready").isEmpty())
@@ -852,13 +926,64 @@ namespace scenarios {
         bool isEndOfBattle = false;
         for (int i = 0; i < 60; ++i)
         {
-            //TODO 待修改
+            Logger::log(QString("等待战斗结束 (%1/60)").arg(i+1));
+            waitWithEventProcessing(5000);
 
-            waitWithEventProcessing(3000);
+            if (actions.yoloContainsLabels(0.60, {"common-popup-confirm"}, false))
+            {
+                isEndOfBattle = true;
+                Logger::log(QString("战斗结束，领取奖励"));
+
+                waitRandomWithEventProcessing(1500, 200);
+
+                //跳过获得奖励
+                QString savePathReceiveRewards;
+
+                // 随机生成 0 或 1
+                if (QRandomGenerator::global()->bounded(2) == 0)
+                {
+                    savePathReceiveRewards = actions.clickInRoi(QRectF(81, 15, 18, 70), true);
+                }else
+                {
+                    savePathReceiveRewards = actions.clickInRoi(QRectF(7, 10, 16, 79), true);
+                }
+
+                if (!savePathReceiveRewards.isEmpty())
+                {
+                    Logger::log(QString("点击【获得奖励】成功"));
+                }else
+                {
+                    //这里不需要重试
+                    return false;
+                }
+            }
+
+            if (actions.ocrContainsText("重新挑战", 0.55, QRectF(22.1, 16.6, 60.6, 66.2), ocr::Enhance::Upscale))
+            {
+                Logger::log(QString("战斗失败，退出任务!"));
+                return false;
+            }
         }
         if (!isEndOfBattle)
         {
             Logger::log(QString("等待战斗结束超时"));
+        }
+
+        waitRandomWithEventProcessing(2000, 200);
+
+        //有跳过则点一下，没有则不用管
+        if (actions.ocrContainsSubText("点击空白处退出", 0.55, QRectF(80.0, 0.0, 20.0, 13.3), ocr::Enhance::Upscale))
+        {
+            Logger::log(QString("未识别到【点击空白处退出】"));
+            return false;
+        }
+
+        waitRandomWithEventProcessing(1200, 200);
+
+        if (actions.clickInRoi(QRectF(33.5, 25.8, 34.3, 65.6), true).isEmpty())
+        {
+            Logger::log(QString("退出结算页面失败"));
+            return false;
         }
 
         waitWithEventProcessing(3000);
