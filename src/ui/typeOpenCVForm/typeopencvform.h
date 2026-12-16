@@ -26,6 +26,7 @@ public:
 
 private slots:
     void onCaptureButtonClicked();
+    void onSelectLocalButtonClicked();
     void updatePreview() const;
 
 private:

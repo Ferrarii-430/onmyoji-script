@@ -273,11 +273,28 @@
      </widget>
     </item>
     <item row="9" column="1">
-     <widget class="QToolButton" name="btnCapture">
-      <property name="text">
-       <string>点击开始截图</string>
+     <layout class="QHBoxLayout" name="captureButtonLayout">
+      <property name="spacing">
+       <number>4</number>
       </property>
-     </widget>
+      <item>
+       <widget class="QToolButton" name="btnCapture">
+        <property name="text">
+         <string>点击开始截图</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QToolButton" name="btnSelectLocal">
+        <property name="toolTip">
+         <string>从 src/resource/screenshot 本地模板资源库选择图片</string>
+        </property>
+        <property name="text">
+         <string>从本地资源选择</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
     </item>
     <item row="10" column="0" colspan="2">
      <widget class="QLabel" name="labelPreview">

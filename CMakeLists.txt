@@ -165,6 +165,8 @@ add_executable(qtTest WIN32
         src/ui/typeOpenCVForm/typeopencvform.cpp
         src/ui/typeOpenCVForm/typeopencvform.h
         src/ui/typeOpenCVForm/typeopencvform.ui
+        src/ui/typeOpenCVForm/ImageLibraryDialog.cpp
+        src/ui/typeOpenCVForm/ImageLibraryDialog.h
         src/ui/typeOpenCVForm/ScreenCaptureWidget.cpp
         src/ui/typeOpenCVForm/ScreenCaptureWidget.h
         src/ui/waitForm/waitform.cpp
@@ -211,9 +213,13 @@ set_target_properties(qtTest PROPERTIES OUTPUT_NAME "yys-script")
 # ------------------------------
 add_definitions(-DPROJECT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
+# AUTOUIC 生成的 ui_*.h 在 <build>/qtTest_autogen/include 下。CMake 编译时会以
+# -isystem 自动注入，但 IDE/clangd 的静态分析有时不收录该生成目录，导致
+# `#include "ui_TypeOpenCVForm.h"` 被误标红（实际可正常编译启动），这里显式加入。
 include_directories(
         ${CMAKE_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/src/include
+        ${CMAKE_BINARY_DIR}/${PROJECT_NAME}_autogen/include
 )
 
 # ------------------------------
@@ -239,18 +245,10 @@ file(COPY ${CMAKE_SOURCE_DIR}/src/injection/
 # 只要游戏/脚本仍持有它，构建目录里的这份就被系统锁定，configure 阶段的 file(COPY)
 # 直接覆盖会报 "Permission denied" 而中断配置。这里先在批量拷贝中排除 hook 目录，
 # 再在构建阶段用 copy_if_different 单独拷贝——内容未变化时会跳过，避免覆盖被占用的文件。
-# config.json 排除在无条件拷贝之外：它是用户在界面里随时会改的运行配置，
-# 每次 configure 都拿源码里的模板覆盖，会把刚配好的优先队列冲掉。
-# 只在构建目录里还没有时才初始化一份。
+# config.json 每次 configure 直接用源码里这份覆盖构建目录（不做合并、不保留旧值）。
 file(COPY ${CMAKE_SOURCE_DIR}/src/resource/
         DESTINATION ${CMAKE_BINARY_DIR}/src/resource/
-        PATTERN "hook" EXCLUDE
-        PATTERN "config.json" EXCLUDE)
-
-if(NOT EXISTS ${CMAKE_BINARY_DIR}/src/resource/config.json)
-    file(COPY ${CMAKE_SOURCE_DIR}/src/resource/config.json
-            DESTINATION ${CMAKE_BINARY_DIR}/src/resource/)
-endif()
+        PATTERN "hook" EXCLUDE)
 
 # ------------------------------
 # Qt 自动复制依赖 (Qt 6.5+)
@@ -341,34 +339,15 @@ target_link_options(yys-memtool PRIVATE -static-libgcc -static-libstdc++)
 set_target_properties(yys-memtool PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
-# merge-config：构建期合并配置模板（源码 src/tools/MergeConfig.cpp，不依赖 Python）
-add_executable(merge-config
-        src/tools/MergeConfig.cpp
-)
-target_link_libraries(merge-config PRIVATE Qt6::Core)
-target_link_options(merge-config PRIVATE -static-libgcc -static-libstdc++)
-set_target_properties(merge-config PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-
 # ------------------------------
-# 资源同步 & config.json 合并（构建阶段，不依赖 Python）
+# 资源同步（构建阶段，不依赖 Python）
 # ------------------------------
-# src/resource 下的静态资源在 configure 阶段由 file(COPY) 同步（config.json、hook 除外）。
+# src/resource 下的静态资源（含 config.json）在 configure 阶段由 file(COPY) 同步。
 # 这里让该目录变化自动触发重新 configure，避免改了资源却要手动重跑 cmake。
 set_property(DIRECTORY "${CMAKE_SOURCE_DIR}"
         PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/resource")
 
-# config.json 不能直接覆盖（用户在界面里改的值要保留），每次构建改为「模板合并」：
-# 新增/删除的配置项同步过来，用户已有的值保留，内容没变化则不写盘。
-add_custom_target(sync-config ALL
-        COMMAND "${CMAKE_BINARY_DIR}/merge-config.exe"
-                "${CMAKE_SOURCE_DIR}/src/resource/config.json"
-                "${CMAKE_BINARY_DIR}/src/resource/config.json"
-        COMMENT "同步 config.json（模板合并，保留用户配置）"
-        VERBATIM)
-add_dependencies(sync-config merge-config)
-
-# 构建目录补齐 MinGW 运行时：动态构建的 exe（主程序、merge-config 等）都需要
+# 构建目录补齐 MinGW 运行时：动态构建的 exe（主程序、yys-memtool 等）都需要
 # libwinpthread-1.dll，缺了会以 0xC0000135/127 直接退出，且没有任何提示。
 get_filename_component(MINGW_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
 add_custom_target(copy-mingw-runtime ALL
@@ -380,7 +359,3 @@ add_custom_target(copy-mingw-runtime ALL
                 "${MINGW_BIN_DIR}/libgcc_s_seh-1.dll" "${CMAKE_BINARY_DIR}/"
         COMMENT "补齐 MinGW 运行时 DLL"
         VERBATIM)
-
-# 先备好运行时 DLL，sync-config 里跑的 merge-config.exe 才能启动
-add_dependencies(sync-config copy-mingw-runtime)
-add_dependencies(qtTest sync-config)

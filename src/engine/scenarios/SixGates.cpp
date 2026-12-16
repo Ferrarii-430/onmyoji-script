@@ -9,7 +9,10 @@
 
 #include <QJsonObject>
 #include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QSet>
 #include <QString>
+#include <QStringList>
 
 #include "src/core/AppPaths.h"
 #include "src/core/EventLoopUtils.h"
@@ -30,7 +33,7 @@ namespace scenarios {
     thread_local bool sixGates_isRoundInitialized = false;
     thread_local int skillLevel = 0; //技能等级
     thread_local int roundNum = 0; //当前回合数
-    thread_local int ROUND_TOTAL = 25; //总回合数
+    thread_local int ROUND_TOTAL = 20; //总回合数
     static thread_local bool isLock = false; //是否锁定，仅本文件内使用
 
     // 六道之门内部共享实例：本文件内所有处理方法统一复用
@@ -260,6 +263,8 @@ namespace scenarios {
                     break;
                 }
 
+                //2.精英怪
+
                 //TODO 其他
             }
 
@@ -477,14 +482,148 @@ namespace scenarios {
 
     int getCurrentRounds(bool isNext)
     {
-        if (isNext)
+        if (!isNext)
         {
-            return 0;
-        } else
-        {
-            //识别当前回合减去-ROUND_TOTAL
+            Logger::log(QString("非继续挑战模式：跳过回合数识别，当前回合按 0 开始"));
             return 0;
         }
+
+        //识别当前回合 = ROUND_TOTAL - 剩余回合数
+        QJsonArray roundsData = actions.ocrRecognizes(QRectF(74.7, 30.1, 25.3, 7.9), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert);
+        qDebug() << "roundsData:" << roundsData;
+        if (roundsData.isEmpty())
+        {
+            Logger::log(QString("获取当前回合数失败：未识别到回合文本"));
+            return -1;
+        }
+
+        // 归一化 OCR 文本：全角数字转半角，去掉所有空白（含全角空格/不换行空格）与零宽字符。
+        // 不用正则 \s：PCRE2 默认只认 ASCII 空白，全角空格会把「16」和「回合」隔开导致无法匹配。
+        auto normalizeText = [](const QString& src) {
+            QString out;
+            out.reserve(src.size());
+            for (QChar ch : src)
+            {
+                const ushort u = ch.unicode();
+                if (u >= 0xFF10 && u <= 0xFF19)
+                {
+                    ch = QChar('0' + (u - 0xFF10));
+                }
+                else if (ch.isSpace() || u == 0x00A0 || u == 0x3000 || u == 0x200B
+                         || u == 0x200C || u == 0x200D || u == 0xFEFF)
+                {
+                    continue;
+                }
+                out.append(ch);
+            }
+            return out;
+        };
+
+        // 从一段已归一化文本中提取剩余回合数：
+        //   1)「数字+回合」；2) OCR 把「合」认错时退化为「数字+回」；
+        //   3) 数字被认成形近字母（l/I/|）；4) 整段只出现唯一一个 1~2 位数字时兜底。
+        auto extractRounds = [](const QString& text, int& outValue) -> bool {
+            static const QRegularExpression standardRe(QStringLiteral("(\\d{1,2})回合"));
+            static const QRegularExpression huiRe(QStringLiteral("(\\d{1,2})回"));
+            static const QRegularExpression confusedRe(QStringLiteral("([0-9lI|]{1,2})(?:回合|回)"));
+            static const QRegularExpression anyNumRe(QStringLiteral("(\\d{1,2})"));
+
+            QRegularExpressionMatch match = standardRe.match(text);
+            if (!match.hasMatch())
+            {
+                match = huiRe.match(text);
+            }
+            if (match.hasMatch())
+            {
+                bool ok = false;
+                const int value = match.captured(1).toInt(&ok);
+                if (ok)
+                {
+                    outValue = value;
+                    return true;
+                }
+            }
+
+            match = confusedRe.match(text);
+            if (match.hasMatch())
+            {
+                QString digits = match.captured(1);
+                for (QChar& ch : digits)
+                {
+                    if (ch == QLatin1Char('l') || ch == QLatin1Char('I') || ch == QLatin1Char('|'))
+                    {
+                        ch = QLatin1Char('1');
+                    }
+                }
+                bool ok = false;
+                const int value = digits.toInt(&ok);
+                if (ok)
+                {
+                    outValue = value;
+                    return true;
+                }
+            }
+
+            QSet<int> values;
+            QRegularExpressionMatchIterator it = anyNumRe.globalMatch(text);
+            while (it.hasNext())
+            {
+                bool ok = false;
+                const int value = it.next().captured(1).toInt(&ok);
+                if (ok)
+                {
+                    values.insert(value);
+                }
+            }
+            if (values.size() == 1)
+            {
+                outValue = *values.begin();
+                return true;
+            }
+            return false;
+        };
+
+        // 正常只有一条「16回合后迎战月读」；也兼容被拆成多条 OCR 结果（如 "16" + "回合后..."）
+        QStringList rawTexts;
+        QString combined;
+        for (const QJsonValue& val : roundsData)
+        {
+            const QString raw = val.toObject().value(QStringLiteral("text")).toString();
+            rawTexts.append(raw);
+            combined += normalizeText(raw);
+        }
+
+        int remainingRounds = -1;
+        bool parsed = extractRounds(combined, remainingRounds);
+        if (!parsed)
+        {
+            for (const QString& raw : rawTexts)
+            {
+                if (extractRounds(normalizeText(raw), remainingRounds))
+                {
+                    parsed = true;
+                    break;
+                }
+            }
+        }
+
+        const QString rawJoined = rawTexts.join(QStringLiteral(" | "));
+        if (!parsed)
+        {
+            Logger::log(QString("获取当前回合数失败：未匹配到回合数，OCR原始文本=[%1]").arg(rawJoined));
+            return -1;
+        }
+        if (remainingRounds < 0 || remainingRounds > ROUND_TOTAL)
+        {
+            Logger::log(QString("回合数解析异常：%1（OCR原始文本=[%2]）")
+                        .arg(remainingRounds).arg(rawJoined));
+            return -1;
+        }
+
+        const int currentRounds = ROUND_TOTAL - remainingRounds;
+        Logger::log(QString("识别剩余回合数: %1，当前回合: %2/%3（OCR文本: %4）")
+                    .arg(remainingRounds).arg(currentRounds).arg(ROUND_TOTAL).arg(rawJoined));
+        return currentRounds;
     }
 
     bool executeSixGates()
@@ -542,6 +681,7 @@ namespace scenarios {
             } else
             {
                 isNext = true;
+                Logger::log(QString("当前为：【继续挑战】模式"));
             }
         }
 
@@ -558,23 +698,28 @@ namespace scenarios {
         waitRandomWithEventProcessing(5000,500);
 
         //点击式神录切换御魂
-        if (actions.ocrRecognizesAndClick("式神录", 0.55, false, QRectF(86.1, 60.2, 13.2, 19.1), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())
+        QRectF ocrRectF = isNext ? QRectF(58.0, 74.4, 37.8, 20.3) : QRectF(86.1, 60.2, 13.2, 19.1);
+        if (actions.ocrRecognizesAndClick("式神录", 0.55, false, ocrRectF, ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())
         {
             Logger::log(QString("点击【式神录】失败"));
             return false;
         }
 
-        waitRandomWithEventProcessing(1200,200);
+        waitRandomWithEventProcessing(2000,200);
+        if (isNext)
+        {
+            waitWithEventProcessing(4000);
+        }
 
         //切换御魂流程
         //点击预设
-        if (actions.ocrRecognizesAndClick("预设", 0.55, true, QRectF(25.5, 11.4, 7.7, 8.8), ocr::Enhance::Upscale).isEmpty())
+        if (actions.ocrRecognizesAndClick("预设", 0.55, true, QRectF(25.3, 8.0, 8.9, 10.4), ocr::Enhance::Upscale).isEmpty())
         {
             Logger::log(QString("点击【预设】失败"));
             return false;
         }
 
-        waitRandomWithEventProcessing(1200,200);
+        waitRandomWithEventProcessing(2000,200);
 
         //滑动到分组列表顶部
         utils::OcrTextTracker groupTopTracker;
@@ -756,7 +901,7 @@ namespace scenarios {
         // 点击返回
         if (actions.yoloRecognizesAndClick(0.60, false, "common-exit-yellow").isEmpty())
         {
-            Logger::log(QString("无法识别到【返回】按钮"));
+            Logger::log(QString("无法识别到【黄色返回】按钮"));
             return false;
         }
 
@@ -766,9 +911,9 @@ namespace scenarios {
         {
             //继续模式
             // 点击返回
-            if (actions.yoloRecognizesAndClick(0.60, false, "common-exit-yellow").isEmpty())
+            if (actions.yoloRecognizesAndClick(0.60, false, "common-exit-blue").isEmpty())
             {
-                Logger::log(QString("无法识别到【返回】按钮"));
+                Logger::log(QString("无法识别到【蓝色返回】按钮"));
                 return false;
             }
         } else
@@ -836,9 +981,16 @@ namespace scenarios {
         }
 
         //开始识别场景
-        for (int i = getCurrentRounds(isNext); i < ROUND_TOTAL; ++i)
+        const int startRound = getCurrentRounds(isNext);
+        if (startRound < 0)
         {
-            if (roundNum == 24 && skillLevel < 4)
+            Logger::log(QString("获取当前回合数异常，退出任务"));
+            return false;
+        }
+        roundNum = startRound;
+        for (int i = startRound; i < ROUND_TOTAL; ++i)
+        {
+            if (roundNum == 19 && skillLevel < 4)
             {
                 //进入boss战前如果技能等级不够 则开启唤息
                 if (actions.ocrRecognizesAndClick("唤息", 0.55, false, QRectF(78.9, 71.2, 21.1, 28.8), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())

@@ -168,21 +168,6 @@ if "%DO_BUILD%"=="1" (
 
 echo [信息] 构建目录: %CMAKE_BUILD_DIR%
 
-REM ---------- 合并配置模板 ----------
-REM 源码的 config.json 是模板：新增/删除的配置项要同步到构建目录，
-REM 但用户在界面里调过的值必须保留。merge-config.exe 按 key 递归合并
-REM （C++ 实现，随构建产出，不再依赖 Python 环境）。
-if exist "%CMAKE_BUILD_DIR%\merge-config.exe" (
-    if exist "%CMAKE_BUILD_DIR%\src\resource\config.json" (
-        "%CMAKE_BUILD_DIR%\merge-config.exe" "%SRC_RESOURCE%\config.json" "%CMAKE_BUILD_DIR%\src\resource\config.json"
-        if errorlevel 1 (
-            echo [警告] 配置合并失败，将直接使用构建目录现有配置
-        )
-    )
-) else (
-    echo [警告] 未找到 %CMAKE_BUILD_DIR%\merge-config.exe，跳过配置合并
-)
-
 REM ---------- 准备打包暂存目录 ----------
 if "%DO_CLEAN%"=="1" (
     echo [信息] 清空旧打包目录: %BUILD_DIR%

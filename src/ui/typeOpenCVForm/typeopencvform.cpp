@@ -17,6 +17,7 @@
 #include "src/game/GameWindow.h"
 #include "ui_TypeOpenCVForm.h"
 #include "ScreenCaptureWidget.h"
+#include "ImageLibraryDialog.h"
 #include "src/core/Logger.h"
 #include "src/core/ProfileStore.h"
 #include "src/vision/TemplateMatcher.h"
@@ -43,6 +44,7 @@ TypeOpenCVForm::TypeOpenCVForm(QWidget *parent) :
     ui->opencvErrorHandle->setCurrentIndex(ui->opencvErrorHandle->findData("break"));
 
     connect(ui->btnCapture, &QPushButton::clicked, this, &TypeOpenCVForm::onCaptureButtonClicked);
+    connect(ui->btnSelectLocal, &QToolButton::clicked, this, &TypeOpenCVForm::onSelectLocalButtonClicked);
 
     connect(ui->opencvErrorHandle, &QComboBox::currentIndexChanged, this, [this](int index)
     {
@@ -247,6 +249,33 @@ void TypeOpenCVForm::onCaptureButtonClicked() {
             Logger::log(QString("[WARN] 游戏窗口句柄为空，无法记录模板截取分辨率"));
         }
     });
+}
+
+void TypeOpenCVForm::onSelectLocalButtonClicked() {
+    ImageLibraryDialog dlg(this);
+    if (dlg.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QString path = dlg.selectedImagePath();
+    if (path.isEmpty()) {
+        return;
+    }
+    QPixmap pixmap(path);
+    if (pixmap.isNull()) {
+        Logger::log(QString("读取本地模板图片失败: %1").arg(path));
+        return;
+    }
+
+    // 与截图流程保持一致的产物状态：原图 + 模板截取分辨率
+    originalPixmap_ = pixmap;
+    const QSize captureSize = dlg.selectedCaptureSize();
+    templateCaptureWidth_ = captureSize.width();
+    templateCaptureHeight_ = captureSize.height();
+    Logger::log(QString("已从本地资源选择模板: %1（图像 %2x%3，模板截取分辨率 %4x%5）")
+                .arg(QFileInfo(path).fileName())
+                .arg(pixmap.width()).arg(pixmap.height())
+                .arg(templateCaptureWidth_).arg(templateCaptureHeight_));
+    updatePreview();
 }
 
 void TypeOpenCVForm::updatePreview() const
