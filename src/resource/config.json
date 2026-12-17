@@ -165,6 +165,13 @@
         "tip": "自动循环执行六道之门，月之海-椒图4柔风速刷方案，需要在月之海界面启动。",
         "systemConfig": [
             {
+                "key": "autoSwitchLineup",
+                "label": "自动阵容",
+                "control": "switch",
+                "value": false,
+                "tip": "开启后自动进式神录切换阵容御魂。"
+            },
+            {
                 "key": "schemeName",
                 "label": "方案名称",
                 "control": "input",

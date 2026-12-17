@@ -20,6 +20,9 @@ namespace scenarios {
 
     // 获取当前回合数
     int getCurrentRounds(bool isNext);
+
+    //获取货币数量
+    int getCurrentGoldCoin();
 } // namespace scenarios
 
 #endif // SIXGATES_H
