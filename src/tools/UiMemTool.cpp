@@ -35,7 +35,7 @@ struct Options {
     long long value = 0;
     bool hasValue = false;
     int maxCap = 0;
-    std::vector<std::string> extraStrings;
+    std::vector<QString> extraStrings;
     uint64_t addr = 0;
     size_t len = 0x1000;
     size_t limit = 20;
@@ -98,7 +98,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
         } else if (a == "--str") {
             const char* v = nullptr;
             if (!next(v)) return false;
-            opt.extraStrings.emplace_back(v);
+            // Windows 下 argv 是 ANSI(GBK)，不能按 UTF-8 解，否则中文搜索永远 0 命中
+            opt.extraStrings.emplace_back(QString::fromLocal8Bit(v));
         } else if (a == "--addr") {
             const char* v = nullptr;
             if (!next(v)) return false;
@@ -323,8 +324,7 @@ int cmdScan(const Options& opt)
                                            digits.utf16()),
                                        digits.size() * 2)});
     }
-    for (const auto& extra : opt.extraStrings) {
-        const QString text = QString::fromUtf8(extra.c_str());
+    for (const auto& text : opt.extraStrings) {
         patterns.push_back({QStringLiteral("ascii:%1").arg(text), text.toUtf8()});
         // UTF-16LE：直接取 QString 的码元
         QByteArray wide(reinterpret_cast<const char*>(text.utf16()), text.size() * 2);

@@ -13,7 +13,7 @@
 namespace {
 
 constexpr const char* kFontSign = "font/uifont";
-constexpr SIZE_T kHeadLen = 0x38;
+constexpr SIZE_T kHeadLen = 0x40; // 含 +0x30 处 16 字节内联文本缓冲
 constexpr uint32_t kTextOffset = 0x30;
 constexpr uint64_t kMaxRegionSize = 0x400000; // 单区域上限，超出多为纹理/映射，跳过
 constexpr uint32_t kMaxTextChars = 96;
@@ -98,22 +98,43 @@ bool UiTextReader::readItem(uint64_t recordAddr, Item& out)
     std::memcpy(&lineHeight, head + 0x20, 4);
     if (!(lineHeight >= 1.0f && lineHeight <= 200.0f)) return false;
 
+    // +0x30 是 union：
+    //   长文本（>7 字）存 wchar_t* 指针；
+    //   ≤7 字的短文本直接内联 UTF-16（SSO，16 字节缓冲，+0x40 处是长度）。
+    // 六道之门的「回合后迎战月读」「4」都是内联短文本，只按指针读会整条漏掉。
     uint64_t textPtr = 0;
     std::memcpy(&textPtr, head + kTextOffset, 8);
-    if (textPtr < 0x10000 || textPtr > 0x7FFFFFFFFFFFULL) return false;
 
-    // 文本：UTF-16LE，NUL 结尾；出现非法字符直接丢弃
     ushort wbuf[kMaxTextChars + 1] = {0};
-    if (!memory_.read(textPtr, wbuf, kMaxTextChars * sizeof(ushort))) return false;
     int len = 0;
-    for (; len < static_cast<int>(kMaxTextChars); ++len) {
-        if (wbuf[len] == 0) break;
-        if (!validChar(wbuf[len])) return false;
+    bool fromPointer = false;
+
+    auto parseText = [](const ushort* src, int maxChars) {
+        int n = 0;
+        for (; n < maxChars; ++n) {
+            if (src[n] == 0) break;
+            if (!validChar(src[n])) return -1;
+        }
+        return n;
+    };
+
+    if (textPtr >= 0x10000 && textPtr <= 0x7FFFFFFFFFFFULL) {
+        if (memory_.read(textPtr, wbuf, kMaxTextChars * sizeof(ushort))) {
+            len = parseText(wbuf, static_cast<int>(kMaxTextChars));
+            fromPointer = len > 0;
+        }
     }
-    if (len == 0) return false;
+    if (!fromPointer) {
+        // 内联文本：16 字节 = 最多 8 个 wchar（7 字 + NUL）
+        ushort inlineBuf[8] = {0};
+        std::memcpy(inlineBuf, head + kTextOffset, sizeof(inlineBuf));
+        len = parseText(inlineBuf, 8);
+        if (len <= 0) return false;
+        std::memcpy(wbuf, inlineBuf, sizeof(inlineBuf));
+    }
 
     out.recordAddr = recordAddr;
-    out.textAddr = textPtr;
+    out.textAddr = fromPointer ? textPtr : recordAddr + kTextOffset;
     out.font = QString::fromLatin1(reinterpret_cast<const char*>(head), nul);
     out.text = QString::fromUtf16(reinterpret_cast<const char16_t*>(wbuf), len);
     return true;
@@ -193,6 +214,12 @@ bool UiTextReader::ensureScanned()
 {
     if (!memory_.isOpen()) return false;
     if (!records_.isEmpty()) return true;
+    return scanRecords();
+}
+
+bool UiTextReader::refresh()
+{
+    if (!memory_.isOpen()) return false;
     return scanRecords();
 }
 

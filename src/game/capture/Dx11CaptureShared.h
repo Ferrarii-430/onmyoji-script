@@ -165,4 +165,61 @@ struct GwLiveShared {
 };
 #pragma pack(pop)
 
+// ============================================================================
+// 六道之门浮岛（按需扫描，非实时）
+// 布局必须与 dx11_hook/src/main.cpp 的 LiudaoShared 逐字节一致。
+// qtTest 写 requestId 请求一次扫描；DLL 侧 Python 扫完后写回 islands 并抬 servedId。
+// ============================================================================
+#define LD_SHARED_MAGIC    0x4C444953u   // 'LDIS'
+#define LD_SHARED_VERSION  1u
+#define LD_MAX_ISLANDS     8
+
+#pragma pack(push, 4)
+struct LiudaoIsland {
+    float    x;
+    float    y;
+    float    z;         // 预留（3D 坐标 z，当前 0）
+    uint32_t gid;       // 节点 gid（调试用）
+    char     type[64];  // 图片名（UTF-8，如 ui_new/.../pic_liudao_yuedu_zhandou.png）
+};
+struct LiudaoShared {
+    uint32_t magic;      // LD_SHARED_MAGIC
+    uint32_t version;
+    uint32_t requestId;  // qtTest 写：请求序号（每次读取 +1）
+    uint32_t servedId;   // DLL 写：已完成的请求序号
+    uint32_t sequence;   // 每次结果自增（seqlock 用）
+    uint32_t count;      // 浮岛数量
+    uint32_t status;     // 0=ok
+    uint32_t reserved;
+    LiudaoIsland islands[LD_MAX_ISLANDS];
+};
+#pragma pack(pop)
+
+// ============================================================================
+// 六道之门技能等级（按需扫描，非实时）
+// 布局必须与 dx11_hook/src/main.cpp 的 LiudaoSkillShared 逐字节一致。
+// qtTest 写 requestId 请求一次扫描；DLL 侧 Python 扫当前可见技能面板后写回 skills 并抬 servedId。
+// ============================================================================
+#define LS_SHARED_MAGIC    0x4C44534Bu   // 'LDSK'
+#define LS_SHARED_VERSION  1u
+#define LS_MAX_SKILLS      16
+
+#pragma pack(push, 4)
+struct LiudaoSkillEntry {
+    uint32_t skillId;    // 技能 id（icon/skill/<id>.png）
+    uint32_t level;      // 当前等级（img_level 下的 Text 文本）
+};
+struct LiudaoSkillShared {
+    uint32_t magic;      // LS_SHARED_MAGIC
+    uint32_t version;
+    uint32_t requestId;  // qtTest 写：请求序号（每次读取 +1）
+    uint32_t servedId;   // DLL 写：已完成的请求序号
+    uint32_t sequence;   // 每次结果自增（seqlock 用）
+    uint32_t count;      // 技能数量
+    uint32_t status;     // 0=ok
+    uint32_t reserved;
+    LiudaoSkillEntry skills[LS_MAX_SKILLS];
+};
+#pragma pack(pop)
+
 #endif // DX11_CAPTURE_SHARED_H

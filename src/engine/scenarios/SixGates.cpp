@@ -12,6 +12,9 @@
 #include <QRegularExpression>
 #include <QString>
 #include <QStringList>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QThread>
 #include <algorithm>
 
 #include "src/core/AppPaths.h"
@@ -22,6 +25,9 @@
 #include "src/engine/ScriptActions.h"
 #include "src/engine/TaskRunner.h"
 #include "src/game/GameWindow.h"
+#include "src/game/UiTextReader.h"
+#include "src/game/capture/CaptureService.h"
+#include "src/game/capture/Dx11CaptureShared.h"
 
 using core::waitWithEventProcessing;
 using core::waitRandomWithEventProcessing;
@@ -84,7 +90,10 @@ namespace scenarios
             {SixGatesScene::HeartIsland, "six-gates-heart-island.png", "心之岛"},
         };
 
-        constexpr double kSceneMatchThreshold = 0.55;
+        constexpr double kSceneMatchThreshold = 0.60;
+
+        // 内存读取浮岛兜底（定义在 readFloatingIslands 之后，避免前置依赖）
+        SixGatesScene detectSixGatesSceneByMemory();
 
         // 按优先级依次匹配场景模板，命中后点击匹配框中心（关闭随机点击），返回该场景
         SixGatesScene detectSixGatesScene()
@@ -112,7 +121,11 @@ namespace scenarios
                 waitRandomWithEventProcessing(2000, 200);
                 return templ.scene;
             }
-            return SixGatesScene::None;
+
+            // OpenCV 模板全部未命中：改用内存读取当前浮动岛（共享内存按需扫描），
+            // 内存读取也失败则返回 None（调用方按 false 处理）
+            Logger::log(QStringLiteral("OpenCV 未识别到六道之门场景，改用内存读取浮岛"));
+            return detectSixGatesSceneByMemory();
         }
 
         // 各场景处理逻辑留空，待补充
@@ -208,6 +221,9 @@ namespace scenarios
                     Logger::log(QString("roi点击失败"));
                     return false;
                 }
+
+                waitWithEventProcessing(2000);
+                return true;
             }
 
             //2. 技能转换
@@ -229,29 +245,34 @@ namespace scenarios
                     Logger::log(QString("点击【确定】失败"));
                     return false;
                 }
+
+                waitWithEventProcessing(2000);
+                return true;
             }
 
             //TODO 其他
 
-            return true;
+
+            Logger::log(QString("【神秘】场景处理处理异常"));
+            return false;
         }
 
         // 混沌场景处理（优先级 2，识别到 six-gates-chaos.png 时进入）
         bool handleChaosScene()
         {
-            QJsonArray ocrData = actions.ocrRecognizes(QRectF(31.5, 26.4, 42.9, 38.0), ocr::Enhance::Upscale);
+            QJsonArray ocrData = actions.ocrRecognizes(QRectF(46.7, 33.7, 5.9, 43.0), ocr::Enhance::Upscale | ocr::Enhance::Grayscale);
             for (const QJsonValue& val : ocrData)
             {
                 const QJsonObject item = val.toObject();
-                //1.幸运宝箱
-                if (item["text"].toString() == "幸运宝箱")
+                //1.幸运宝匣
+                if (item["text"].toString() == "幸运宝匣")
                 {
-                    Logger::log(QString("进入【幸运宝箱】"));
+                    Logger::log(QString("进入【幸运宝匣】"));
                     const cv::Rect rect = utils::boxToRect(item["box"].toArray());
                     if (rect.width > 0 && rect.height > 0)
                     {
                         GameWindow::instance().clickInWindow(utils::makeClickPoint(rect, false));
-                        Logger::log(QString("已点击【幸运宝箱】"));
+                        Logger::log(QString("已点击【幸运宝匣】"));
                     }
 
                     waitRandomWithEventProcessing(2000, 200);
@@ -272,7 +293,9 @@ namespace scenarios
                         Logger::log(QString("点击【获得奖励】失败"));
                         return false;
                     }
-                    break;
+
+                    waitWithEventProcessing(2000);
+                    return true;
                 }
             }
 
@@ -308,25 +331,14 @@ namespace scenarios
 
                 //等待战斗结束 总共30秒
                 bool isEndOfBattle = false;
-                for (int i = 0; i < 15; ++i)
+                for (int i = 0; i < 15 && TaskRunner::instance().isRunning(); ++i)
                 {
-                    //识别是否有“获得奖励”
-                    QJsonArray ocrData = actions.ocrRecognizes(QRectF(15.6, 10.4, 67.2, 72.4), ocr::Enhance::Upscale);
-                    for (const QJsonValue& val : ocrData)
+                    //识别是否有“备战”
+                    if (actions.opencvContains(screenshotPath() + "six-gates-prepare-war.png", 0.60, true))
                     {
-                        const QJsonObject item = val.toObject();
-                        if (item["text"].toString() == "获得奖励")
-                        {
-                            const cv::Rect rect = utils::boxToRect(item["box"].toArray());
-                            if (rect.width > 0 && rect.height > 0)
-                            {
-                                waitWithEventProcessing(2000);
-                                GameWindow::instance().clickInWindow(utils::makeClickPoint(rect, true));
-                                isEndOfBattle = true;
-                                Logger::log(QString("点击【获得奖励】"));
-                            }
-                            break;
-                        }
+                        waitWithEventProcessing(1000);
+                        isEndOfBattle = true;
+                        break;
                     }
 
                     waitWithEventProcessing(2000);
@@ -348,15 +360,15 @@ namespace scenarios
                     return false;
                 }
 
-                waitRandomWithEventProcessing(1200, 200);
+                // waitRandomWithEventProcessing(1200, 200);
 
                 //识别是否有“获得奖励”
-                if (actions.ocrRecognizesAndClick("获得奖励", 0.55, false, QRectF(15.6, 10.4, 67.2, 72.4),
-                                                  ocr::Enhance::Upscale).isEmpty())
-                {
-                    Logger::log(QString("点击【获得奖励】失败"));
-                    return false;
-                }
+                // if (actions.ocrRecognizesAndClick("获得奖励", 0.55, false, QRectF(15.6, 10.4, 67.2, 72.4),
+                //                                   ocr::Enhance::Upscale).isEmpty())
+                // {
+                //     Logger::log(QString("点击【获得奖励】失败"));
+                //     return false;
+                // }
 
                 waitRandomWithEventProcessing(2000, 200);
 
@@ -375,12 +387,16 @@ namespace scenarios
                     Logger::log(QString("点击【获得奖励】失败"));
                     return false;
                 }
+
+                waitWithEventProcessing(2000);
+                return true;
             }
 
             //TODO 其他
 
             waitRandomWithEventProcessing(3000, 200);
-            return true;
+            Logger::log(QString("【混沌】场景处理处理异常"));
+            return false;
         }
 
         // 鏖战场景处理（优先级 3，识别到 six-gates-fighting.png 时进入）
@@ -392,7 +408,7 @@ namespace scenarios
             for (int i = 0; i < 5; ++i)
             {
                 //点击技能
-                if (!actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-skill.png", 0.60, false, false).
+                if (!actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-skill.png", 0.55, false, true).
                              isEmpty())
                 {
                     Logger::log(QString("点击【技能】"));
@@ -427,33 +443,16 @@ namespace scenarios
 
             //等待战斗结束 总共30秒
             bool isEndOfBattle = false;
-            for (int i = 0; i < 15; ++i)
+            for (int i = 0; i < 15 && TaskRunner::instance().isRunning(); ++i)
             {
-                //识别是否有“获得奖励”
-                QJsonArray ocrData = actions.ocrRecognizes(QRectF(15.6, 10.4, 67.2, 72.4), ocr::Enhance::Upscale);
-                for (const QJsonValue& val : ocrData)
+                if (actions.opencvContains(screenshotPath() + "six-gates-prepare-war.png", 0.60, true))
                 {
-                    const QJsonObject item = val.toObject();
-                    if (item["text"].toString() == "获得奖励")
-                    {
-                        const cv::Rect rect = utils::boxToRect(item["box"].toArray());
-                        if (rect.width > 0 && rect.height > 0)
-                        {
-                            waitWithEventProcessing(2000);
-                            GameWindow::instance().clickInWindow(utils::makeClickPoint(rect, true));
-                            isEndOfBattle = true;
-                            Logger::log(QString("点击【获得奖励】"));
-                        }
-                        break;
-                    }
-                }
-
-                waitWithEventProcessing(2000);
-                Logger::log(QString("等待战斗结束...(%1/15)").arg(i+1));
-                if (isEndOfBattle)
-                {
+                    waitWithEventProcessing(1000);
+                    isEndOfBattle = true;
                     break;
                 }
+                waitWithEventProcessing(2000);
+                Logger::log(QString("等待战斗结束...(%1/15)").arg(i+1));
             }
             if (!isEndOfBattle)
             {
@@ -483,6 +482,92 @@ namespace scenarios
         // 宁息场景处理（优先级 4，识别到 six-gates-rest.png 时进入）
         bool handleRestScene()
         {
+            if (skillLevel >= 5)
+            {
+                //直接退出
+                Logger::log(QString("技能已满级，退出宁息"));
+                //点击离开
+                if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-leave.png", 0.65, false, false).
+                        isEmpty())
+                {
+                    Logger::log(QString("点击【离开】失败"));
+                    return false;
+                }
+
+                waitRandomWithEventProcessing(1500, 200);
+
+                //有就点确认 没有不用管
+                if (!actions.yoloRecognizesAndClick(0.75, false, "common-btn-yellow_confirm").isEmpty())
+                {
+                    Logger::log(QString("点击【确定】按钮"));
+                }
+
+                waitWithEventProcessing(2000);
+                return true;
+            }
+
+            //TODO 需要获取货币数量，否则无法购买，正常都是够的
+            // int goldNum = getCurrentGoldCoin();
+
+            //寻找柔风细雨
+            if (!actions.ocrRecognizesAndClick("柔风细雨", 0.55, false, QRectF(49.8, 9.2, 50.2, 90.8),
+                                              ocr::Enhance::Upscale).isEmpty())
+            {
+                waitRandomWithEventProcessing(1500, 200);
+
+                if (actions.yoloRecognizesAndClick(0.75, false, "common-btn-yellow_confirm").isEmpty())
+                {
+                    Logger::log(QString("无法识别到【确定】按钮"));
+                    return false;
+                }
+
+                skillLevel++;
+            }
+
+            //向下滑动
+            if (actions.swipeBetweenPoints(QPointF(72.9, 73.2), QPointF(75.5, 25.5),
+                                           SETTING_CONFIG.getMouseControlMode(), 500).isEmpty())
+            {
+                Logger::log(QString("滑动失败"));
+                return false;
+            }
+
+            waitRandomWithEventProcessing(1500, 200);
+
+            //寻找柔风细雨
+            if (!actions.ocrRecognizesAndClick("柔风细雨", 0.55, false, QRectF(49.8, 9.2, 50.2, 90.8),
+                                              ocr::Enhance::Upscale).isEmpty())
+            {
+                waitRandomWithEventProcessing(1500, 200);
+
+                if (actions.yoloRecognizesAndClick(0.75, false, "common-btn-yellow_confirm").isEmpty())
+                {
+                    Logger::log(QString("无法识别到【确定】按钮"));
+                    return false;
+                }
+
+                skillLevel++;
+            }
+
+            waitRandomWithEventProcessing(1500, 200);
+
+            //点击离开
+            if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-leave.png", 0.65, false, false).
+                    isEmpty())
+            {
+                Logger::log(QString("点击【离开】失败"));
+                return false;
+            }
+
+            waitRandomWithEventProcessing(1500, 200);
+
+            //有就点确认 没有不用管
+            if (!actions.yoloRecognizesAndClick(0.75, false, "common-btn-yellow_confirm").isEmpty())
+            {
+                Logger::log(QString("点击【确定】按钮"));
+            }
+
+            waitWithEventProcessing(2000);
             return true;
         }
 
@@ -517,7 +602,7 @@ namespace scenarios
 
             //等待战斗结束 总共30秒
             bool isEndOfBattle = false;
-            for (int i = 0; i < 15; ++i)
+            for (int i = 0; i < 15 && TaskRunner::instance().isRunning(); ++i)
             {
                 //识别是否有“获得奖励”
                 QJsonArray ocrData = actions.ocrRecognizes(QRectF(15.6, 10.4, 67.2, 72.4), ocr::Enhance::Upscale);
@@ -641,6 +726,79 @@ namespace scenarios
         return true;
     }
 
+    // 从内存读取剩余回合数（右上角「X回合后迎战月读」）。
+    //
+    // 该提示是两条独立文本记录：
+    //   1) 白色文案「回合后迎战月读」
+    //   2) 金色数字「X」——与文案在同一块 UI 文本池里紧邻
+    // 实测（2026-12-17）：数字记录距文案记录 0x1E30（4 回合时 0x2840），
+    // 池内其它单数字标签距离都在 0x200000 以上，取最近的一条即可定位。
+    // 回合数变化时数字记录原地改文本（4 → 3 已验证）。
+    //
+    // 一次性读取，不轮询；成功返回剩余回合数（1..ROUND_TOTAL），失败返回 -1。
+    // 只读内存，不走 OCR。切换场景后记录地址会变，找不到时会强制重扫一次再试。
+    int getRemainingRoundsFromMemory()
+    {
+        UiTextReader& reader = UiTextReader::instance();
+        if (!reader.bind(GameWindow::instance().currentPid()))
+        {
+            Logger::log(QStringLiteral("内存读取剩余回合数失败：无法打开游戏进程"));
+            return -1;
+        }
+
+        auto locate = [&reader](int& outRounds) -> bool {
+            QVector<UiTextReader::Item> items;
+            if (!reader.readAll(items)) return false;
+
+            // 1. 定位提示文案记录
+            const UiTextReader::Item* hint = nullptr;
+            for (const auto& item : items)
+            {
+                if (item.text.contains(QStringLiteral("回合后迎战")))
+                {
+                    hint = &item;
+                    break;
+                }
+            }
+            if (!hint) return false;
+
+            // 2. 在同一文本池里找离它最近的单数字记录
+            constexpr uint64_t kMaxGap = 0x8000; // 实测 0x1E30 / 0x2840；其它数字都在 0x200000 以外
+            uint64_t bestDist = kMaxGap + 1;
+            int bestRounds = -1;
+            for (const auto& item : items)
+            {
+                if (item.text.size() != 1 || !item.text.at(0).isDigit()) continue;
+                const uint64_t dist = item.recordAddr > hint->recordAddr
+                                          ? item.recordAddr - hint->recordAddr
+                                          : hint->recordAddr - item.recordAddr;
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    bestRounds = item.text.toInt();
+                }
+            }
+            if (bestRounds < 0 || bestRounds > ROUND_TOTAL) return false;
+            outRounds = bestRounds;
+            return true;
+        };
+
+        int rounds = -1;
+        if (!locate(rounds))
+        {
+            // 记录缓存可能还停留在上一个界面：强制重扫一次再定位
+            if (reader.refresh()) locate(rounds);
+        }
+        if (rounds < 0)
+        {
+            Logger::log(QStringLiteral("内存读取剩余回合数失败：未找到「回合后迎战」标签或数字记录"));
+            return -1;
+        }
+
+        Logger::log(QStringLiteral("内存读取剩余回合数: %1").arg(rounds));
+        return rounds;
+    }
+
     int getCurrentRounds(bool isNext)
     {
         if (!isNext)
@@ -649,60 +807,419 @@ namespace scenarios
             return 0;
         }
 
-        //识别当前回合 = ROUND_TOTAL - 剩余回合数
-        const QJsonArray roundsData = actions.ocrRecognizes(QRectF(74.7, 30.1, 25.3, 7.9),
-                                                            ocr::Enhance::Upscale | ocr::Enhance::AutoInvert);
-        qDebug() << "roundsData:" << roundsData;
-        if (roundsData.isEmpty())
-        {
-            Logger::log(QString("获取当前回合数失败：未识别到回合文本"));
-            return -1;
-        }
+        // 先 OCR：最多识别 3 次，每次间隔 500ms；
+        // 3 次都拿不到再改用内存读取（右上角「X回合后迎战月读」的文本记录），
+        // 内存读取也失败才返回 -1。
+        constexpr int kOcrAttempts = 3;
+        constexpr int kOcrIntervalMs = 500;
 
         // OCR 文本形如「14回合后迎战月读」，取「回」前的数字即剩余回合数；
         // 用「回」而不是「回合」，OCR 漏认「合」时也能匹配
         static const QRegularExpression roundsRe(QStringLiteral("(\\d{1,2})\\s*回"));
 
-        QStringList rawTexts;
-        int remainingRounds = -1;
-        for (const QJsonValue& val : roundsData)
+        for (int attempt = 1; attempt <= kOcrAttempts; ++attempt)
         {
-            const QString text = val.toObject().value(QStringLiteral("text")).toString();
-            rawTexts.append(text);
+            const QJsonArray roundsData = actions.ocrRecognizes(QRectF(74.7, 30.1, 25.3, 7.9),
+                                                                ocr::Enhance::Upscale | ocr::Enhance::AutoInvert);
+            qDebug() << "roundsData:" << roundsData;
 
-            const QRegularExpressionMatch match = roundsRe.match(text);
-            if (!match.hasMatch())
+            QStringList rawTexts;
+            int remainingRounds = -1;
+            for (const QJsonValue& val : roundsData)
             {
-                continue;
+                const QString text = val.toObject().value(QStringLiteral("text")).toString();
+                rawTexts.append(text);
+
+                const QRegularExpressionMatch match = roundsRe.match(text);
+                if (!match.hasMatch())
+                {
+                    continue;
+                }
+
+                bool ok = false;
+                const int value = match.captured(1).toInt(&ok);
+                if (ok)
+                {
+                    remainingRounds = value;
+                    break;
+                }
             }
 
-            bool ok = false;
-            const int value = match.captured(1).toInt(&ok);
-            if (ok)
+            const QString rawJoined = rawTexts.join(QStringLiteral(" | "));
+            if (remainingRounds >= 0 && remainingRounds <= ROUND_TOTAL)
             {
-                remainingRounds = value;
-                break;
+                const int currentRounds = ROUND_TOTAL - remainingRounds;
+                Logger::log(QString("识别剩余回合数: %1，当前回合: %2/%3（OCR文本: %4）")
+                            .arg(remainingRounds).arg(currentRounds).arg(ROUND_TOTAL).arg(rawJoined));
+                return currentRounds;
+            }
+
+            if (remainingRounds < 0)
+            {
+                Logger::log(QString("获取当前回合数失败：未匹配到回合数（第 %1/%2 次），OCR原始文本=[%3]")
+                            .arg(attempt).arg(kOcrAttempts).arg(rawJoined));
+            }
+            else
+            {
+                Logger::log(QString("回合数解析异常：%1（第 %2/%3 次，OCR原始文本=[%4]）")
+                            .arg(remainingRounds).arg(attempt).arg(kOcrAttempts).arg(rawJoined));
+            }
+
+            if (attempt < kOcrAttempts)
+            {
+                waitWithEventProcessing(kOcrIntervalMs);
             }
         }
 
-        const QString rawJoined = rawTexts.join(QStringLiteral(" | "));
+        // OCR 3 次都没拿到，改用内存读取
+        Logger::log(QStringLiteral("OCR 连续 3 次未识别到回合数，改用内存读取"));
+        const int remainingRounds = getRemainingRoundsFromMemory();
         if (remainingRounds < 0)
         {
-            Logger::log(QString("获取当前回合数失败：未匹配到回合数，OCR原始文本=[%1]").arg(rawJoined));
-            return -1;
-        }
-        if (remainingRounds > ROUND_TOTAL)
-        {
-            Logger::log(QString("回合数解析异常：%1（OCR原始文本=[%2]）")
-                        .arg(remainingRounds).arg(rawJoined));
+            Logger::log(QStringLiteral("内存读取回合数也失败，返回 -1"));
             return -1;
         }
 
         const int currentRounds = ROUND_TOTAL - remainingRounds;
-        Logger::log(QString("识别剩余回合数: %1，当前回合: %2/%3（OCR文本: %4）")
-                    .arg(remainingRounds).arg(currentRounds).arg(ROUND_TOTAL).arg(rawJoined));
+        Logger::log(QString("内存读取剩余回合数: %1，当前回合: %2/%3")
+                    .arg(remainingRounds).arg(currentRounds).arg(ROUND_TOTAL));
         return currentRounds;
     }
+
+    // ============================================================================
+    // 六道之门浮岛（共享内存，按需读取，非实时）
+    // ============================================================================
+    struct FloatingIsland {
+        float x = 0;          // 游戏坐标（设计坐标，y 向上）
+        float y = 0;
+        uint32_t gid = 0;     // 节点 gid（调试用）
+        QString type;         // 图片名，如 pic_liudao_yuedu_zhandou.png
+        QString kind;         // 从图片名解析的类型短名，如 zhandou / yingdi
+    };
+
+    // 读取当前浮动岛（界面上可点击的内容：鏖战/宁息/神秘/混沌/心之岛）。
+    // 数据来源：注入 DLL (dx11_hook) 的 Python 扫描——gc.get_objects() 找 ImageView，
+    // 取 nodeLevel==6 且可见的节点坐标与纹理名（与百鬼夜行读道具位置同一路子）。
+    // 按需：qtTest 写 requestId 请求一次扫描，DLL 轮询线程看到后扫一次写回。
+    // 共享内存不存在时先触发注入 DLL 再重试。失败返回空列表。
+    QVector<FloatingIsland> readFloatingIslands(int timeoutMs = 3000)
+    {
+        const DWORD pid = GameWindow::instance().currentPid();
+        if (pid == 0) return {};
+
+        struct Entry {
+            HANDLE h = nullptr;
+            LiudaoShared* v = nullptr;
+            uint32_t req = 0;
+        };
+        static QHash<DWORD, Entry> cache;
+        Entry& e = cache[pid];
+
+        auto tryOpen = [&e, pid]() -> bool {
+            if (e.v) return true;
+            const QString name = QStringLiteral("OnmyojiLiudaoShared_%1").arg(pid);
+            e.h = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE,
+                                   reinterpret_cast<LPCWSTR>(name.utf16()));
+            if (!e.h) return false;
+            e.v = static_cast<LiudaoShared*>(
+                MapViewOfFile(e.h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(LiudaoShared)));
+            if (!e.v) {
+                CloseHandle(e.h);
+                e.h = nullptr;
+                return false;
+            }
+            return true;
+        };
+
+        if (!tryOpen()) {
+            Logger::log(QStringLiteral("六道浮岛: 共享内存未找到 (PID=%1)，尝试注入 hook DLL").arg(pid));
+            capture::setDllLogPath();
+            for (int i = 0; i < 50 && !tryOpen(); ++i) {
+                QThread::msleep(100);
+            }
+            if (!tryOpen()) {
+                Logger::log(QStringLiteral("六道浮岛: 注入后仍无法打开共享内存"));
+                return {};
+            }
+        }
+
+        LiudaoShared* view = e.v;
+        if (view->magic != LD_SHARED_MAGIC || view->version != LD_SHARED_VERSION) {
+            Logger::log(QStringLiteral("六道浮岛: 共享内存头不匹配"));
+            return {};
+        }
+
+        // 请求一次扫描（DLL 的轮询线程每秒检查一次 requestId）
+        const uint32_t req = ++e.req;
+        view->requestId = req;
+
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < timeoutMs) {
+            if (view->servedId == req) break;
+            QThread::msleep(50);
+        }
+        if (view->servedId != req) {
+            Logger::log(QStringLiteral("六道浮岛: 等待扫描超时 (%1 ms)").arg(timeoutMs));
+            return {};
+        }
+
+        // seqlock：前后各读一次 sequence，不一致说明写入中被覆盖
+        const uint32_t s1 = view->sequence;
+        const uint32_t n = qMin(view->count, static_cast<uint32_t>(LD_MAX_ISLANDS));
+        QVector<FloatingIsland> out;
+        for (uint32_t i = 0; i < n; ++i) {
+            const LiudaoIsland& is = view->islands[i];
+            FloatingIsland fi;
+            fi.x = is.x;
+            fi.y = is.y;
+            fi.gid = is.gid;
+            int len = 0;
+            while (len < static_cast<int>(sizeof(is.type)) && is.type[len] != '\0') ++len;
+            fi.type = QString::fromUtf8(is.type, len);
+            // 图片名形如 .../pic_liudao_yuedu_<类型>.png → 取类型短名
+            QString base = fi.type;
+            const int slash = base.lastIndexOf(QLatin1Char('/'));
+            if (slash >= 0) base = base.mid(slash + 1);
+            if (base.endsWith(QStringLiteral(".png"))) base.chop(4);
+            const QString prefix = QStringLiteral("pic_liudao_yuedu_");
+            fi.kind = base.startsWith(prefix) ? base.mid(prefix.size()) : base;
+            out.push_back(fi);
+        }
+        if (view->sequence != s1) {
+            Logger::log(QStringLiteral("六道浮岛: 读取时数据被改写，丢弃"));
+            return {};
+        }
+        return out;
+    }
+
+    // ============================================================================
+    // 六道之门技能等级（共享内存，按需读取，非实时）
+    // ============================================================================
+    struct SkillLevel {
+        uint32_t skillId = 0; // 技能 id（icon/skill/<id>.png）
+        int level = 0;        // 当前等级
+    };
+
+    // 读取当前技能面板上的技能等级。
+    // 数据来源：注入 DLL (dx11_hook) 的 Python 扫描——当前可见技能面板的
+    // ImageView img_icon（纹理 icon/skill/<id>.png），同一 pnl_item 下
+    // img_level 的子 Text 文本即等级。按需：qtTest 写 requestId 请求一次扫描，
+    // DLL 轮询线程看到后扫一次写回。失败返回空列表。
+    QVector<SkillLevel> readSkillLevelsFromMemory(int timeoutMs = 3000)
+    {
+        const DWORD pid = GameWindow::instance().currentPid();
+        if (pid == 0) return {};
+
+        struct Entry {
+            HANDLE h = nullptr;
+            LiudaoSkillShared* v = nullptr;
+            uint32_t req = 0;
+        };
+        static QHash<DWORD, Entry> cache;
+        Entry& e = cache[pid];
+
+        auto tryOpen = [&e, pid]() -> bool {
+            if (e.v) return true;
+            const QString name = QStringLiteral("OnmyojiLiudaoSkillShared_%1").arg(pid);
+            e.h = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE,
+                                   reinterpret_cast<LPCWSTR>(name.utf16()));
+            if (!e.h) return false;
+            e.v = static_cast<LiudaoSkillShared*>(
+                MapViewOfFile(e.h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(LiudaoSkillShared)));
+            if (!e.v) {
+                CloseHandle(e.h);
+                e.h = nullptr;
+                return false;
+            }
+            return true;
+        };
+
+        if (!tryOpen()) {
+            Logger::log(QStringLiteral("六道技能: 共享内存未找到 (PID=%1)，尝试注入 hook DLL").arg(pid));
+            capture::setDllLogPath();
+            for (int i = 0; i < 50 && !tryOpen(); ++i) {
+                QThread::msleep(100);
+            }
+            if (!tryOpen()) {
+                Logger::log(QStringLiteral("六道技能: 注入后仍无法打开共享内存"));
+                return {};
+            }
+        }
+
+        LiudaoSkillShared* view = e.v;
+        if (view->magic != LS_SHARED_MAGIC || view->version != LS_SHARED_VERSION) {
+            Logger::log(QStringLiteral("六道技能: 共享内存头不匹配"));
+            return {};
+        }
+
+        const uint32_t req = ++e.req;
+        view->requestId = req;
+
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < timeoutMs) {
+            if (view->servedId == req) break;
+            QThread::msleep(50);
+        }
+        if (view->servedId != req) {
+            Logger::log(QStringLiteral("六道技能: 等待扫描超时 (%1 ms)").arg(timeoutMs));
+            return {};
+        }
+
+        // seqlock：前后各读一次 sequence，不一致说明写入中被覆盖
+        const uint32_t s1 = view->sequence;
+        const uint32_t n = qMin(view->count, static_cast<uint32_t>(LS_MAX_SKILLS));
+        QVector<SkillLevel> out;
+        for (uint32_t i = 0; i < n; ++i) {
+            const LiudaoSkillEntry& sk = view->skills[i];
+            SkillLevel item;
+            item.skillId = sk.skillId;
+            item.level = static_cast<int>(sk.level);
+            out.push_back(item);
+        }
+        if (view->sequence != s1) {
+            Logger::log(QStringLiteral("六道技能: 读取时数据被改写，丢弃"));
+            return {};
+        }
+        return out;
+    }
+
+    // 技能中文名 → 图标 id（icon/skill/<id>.png）
+    uint32_t skillIdByName(const QString& skillName)
+    {
+        static const QHash<QString, uint32_t> table = {
+            {QStringLiteral("柔风抱暖"), 2342u},
+            {QStringLiteral("柔风保暖"), 2342u}, // 常见笔误
+            {QStringLiteral("背水一战"), 21501u},
+        };
+        return table.value(skillName, 0);
+    }
+
+    // 读取指定技能的当前等级（来自技能面板），失败返回 -1
+    int getSkillLevelFromMemory(const QString& skillName, int timeoutMs = 3000)
+    {
+        const uint32_t id = skillIdByName(skillName);
+        if (id == 0) {
+            Logger::log(QStringLiteral("读取技能等级失败：未登记技能【%1】的图标 id").arg(skillName));
+            return -1;
+        }
+        const QVector<SkillLevel> levels = readSkillLevelsFromMemory(timeoutMs);
+        if (levels.isEmpty()) {
+            Logger::log(QStringLiteral("读取技能等级失败：未读到技能面板数据"));
+            return -1;
+        }
+        for (const SkillLevel& item : levels) {
+            if (item.skillId == id) {
+                Logger::log(QStringLiteral("技能【%1】(id=%2) 当前等级: %3")
+                            .arg(skillName).arg(id).arg(item.level));
+                return item.level;
+            }
+        }
+        Logger::log(QStringLiteral("读取技能等级失败：技能面板上没有【%1】(id=%2)").arg(skillName).arg(id));
+        return -1;
+    }
+
+    // 读取当前技能面板上「柔风抱暖」的等级（来自共享内存），失败返回 -1
+    int getSkillLevelFromMemory(int timeoutMs = 3000)
+    {
+        return getSkillLevelFromMemory(QStringLiteral("柔风抱暖"), timeoutMs);
+    }
+
+    // 浮岛纹理名（pic_liudao_yuedu_<kind>.png）→ 场景枚举。
+    // 与 liudao_map1 图标名对应：zhandou=鏖战、yingdi=宁息、hundun=混沌、
+    // suiji=神秘（随机事件）、xingzhijing=心之岛；同时兼容 prefab 名（fighting/random/shenqi/rest/heart）
+    namespace
+    {
+    SixGatesScene sceneFromIslandKind(const QString& kind)
+    {
+        const QString k = kind.trimmed().toLower();
+        if (k.isEmpty()) return SixGatesScene::None;
+
+        if (k.contains(QStringLiteral("zhandou")) || k.contains(QStringLiteral("fighting")))
+            return SixGatesScene::Fighting;
+        if (k.contains(QStringLiteral("yingdi")) || k.contains(QStringLiteral("rest")) ||
+            k.contains(QStringLiteral("ningxi")))
+            return SixGatesScene::Rest;
+        if (k.contains(QStringLiteral("hundun")) || k.contains(QStringLiteral("chaos")))
+            return SixGatesScene::Chaos;
+        if (k.contains(QStringLiteral("suiji")) || k.contains(QStringLiteral("shenqi")) ||
+            k.contains(QStringLiteral("shenmi")) || k.contains(QStringLiteral("random")) ||
+            k.contains(QStringLiteral("mystery")))
+            return SixGatesScene::Mystery;
+        if (k.contains(QStringLiteral("xingzhijing")) || k.contains(QStringLiteral("xinzhidao")) ||
+            k.contains(QStringLiteral("xinzhi")) || k.contains(QStringLiteral("heart")))
+            return SixGatesScene::HeartIsland;
+        return SixGatesScene::None;
+    }
+
+    // OpenCV 模板全部未命中时的兜底：从共享内存读当前浮动岛（鏖战/宁息/神秘/混沌/心之岛），
+    // 按与模板相同的优先级挑一个，换算成截图坐标点击并返回对应场景；读取/匹配失败返回 None。
+    SixGatesScene detectSixGatesSceneByMemory()
+    {
+        const QVector<FloatingIsland> islands = readFloatingIslands(3000);
+        if (islands.isEmpty())
+        {
+            Logger::log(QStringLiteral("内存读取浮岛失败，未识别到六道之门场景"));
+            return SixGatesScene::None;
+        }
+
+        const FloatingIsland* chosen = nullptr;
+        const SceneTemplate* chosenTempl = nullptr;
+        for (const SceneTemplate& templ : kSceneTemplates)
+        {
+            for (const FloatingIsland& island : islands)
+            {
+                if (sceneFromIslandKind(island.kind) == templ.scene)
+                {
+                    chosen = &island;
+                    chosenTempl = &templ;
+                    break;
+                }
+            }
+            if (chosen) break;
+        }
+        if (!chosen)
+        {
+            QStringList kinds;
+            for (const FloatingIsland& island : islands) kinds.append(island.kind);
+            Logger::log(QStringLiteral("内存读到 %1 个浮岛，但类型无法对应场景: %2")
+                        .arg(islands.size()).arg(kinds.join(QStringLiteral(","))));
+            return SixGatesScene::None;
+        }
+
+        const cv::Size captureSize = GameWindow::instance().lastCaptureSize();
+        if (captureSize.width <= 0 || captureSize.height <= 0)
+        {
+            Logger::log(QStringLiteral("内存识别到浮岛(%1)，但截图尺寸无效，无法点击").arg(chosen->kind));
+            return SixGatesScene::None;
+        }
+
+        // 节点坐标是 1136x640 设计坐标（y 向上），换算成截图坐标（y 向下）：
+        //   x = x / 1136 * 宽；y = (1 - y / 640) * 高
+        // 点击位置与 OpenCV 分支保持一致：标题框下沿再往下 3% 屏高处（浮岛本体）
+        constexpr double kDesignWidth = 1136.0;
+        constexpr double kDesignHeight = 640.0;
+        constexpr double kLabelHeight = 117.0; // 浮岛标题节点高度（设计坐标）
+        const int offsetY = captureSize.height * 3 / 100;
+        const int clickX = qBound(0, qRound(chosen->x / kDesignWidth * captureSize.width),
+                                  captureSize.width - 1);
+        const double bottomY = chosen->y - kLabelHeight / 2.0;
+        const int clickY = qBound(0, qRound((1.0 - bottomY / kDesignHeight) * captureSize.height) + offsetY,
+                                  captureSize.height - 1);
+        GameWindow::instance().clickInWindow(cv::Point(clickX, clickY));
+
+        Logger::log(QString("内存识别到六道之门场景: %1（%2，游戏坐标(%3,%4)），已点击 (%5,%6)")
+                    .arg(QString::fromUtf8(chosenTempl->sceneName))
+                    .arg(chosen->kind)
+                    .arg(chosen->x, 0, 'f', 1)
+                    .arg(chosen->y, 0, 'f', 1)
+                    .arg(clickX)
+                    .arg(clickY));
+        waitRandomWithEventProcessing(2000, 200);
+        return chosenTempl->scene;
+    }
+    } // namespace
 
     int getCurrentGoldCoin()
     {
@@ -733,9 +1250,11 @@ namespace scenarios
             }
         }
 
-        Logger::log(QString("获取当前货币数量失败：未识别到有效数字，OCR原始文本=[%1]")
+        // 货币为 0 时界面上的「0」经常 OCR 不出来（或结果为空），
+        // 识别失败统一按 0 处理，避免上层把失败当成异常中断
+        Logger::log(QString("获取当前货币数量失败：未识别到有效数字，按 0 处理，OCR原始文本=[%1]")
                     .arg(rawTexts.join(QStringLiteral(" | "))));
-        return -1;
+        return 0;
     }
 
     bool executeSixGates()
@@ -819,7 +1338,7 @@ namespace scenarios
             waitRandomWithEventProcessing(5000, 500);
 
             //点击式神录切换御魂
-            QRectF ocrRectF = isNext ? QRectF(58.0, 74.4, 37.8, 20.3) : QRectF(86.1, 60.2, 13.2, 19.1);
+            QRectF ocrRectF = isNext ? QRectF(58.0, 74.4, 37.8, 20.3) : QRectF(74.7, 55.3, 24.6, 19.7);
             if (actions.ocrRecognizesAndClick("式神录", 0.55, false, ocrRectF,
                                               ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())
             {
@@ -1152,11 +1671,17 @@ namespace scenarios
             if (roundNum == 19 && skillLevel < 4)
             {
                 //进入boss战前如果技能等级不够 则开启唤息
-                if (actions.ocrRecognizesAndClick("唤息", 0.55, false, QRectF(78.9, 71.2, 21.1, 28.8),
+                if (actions.ocrRecognizesAndClick("唤息", 0.55, false, QRectF(67.1, 77.9, 32.9, 22.1),
                                                   ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())
                 {
-                    Logger::log(QString("无法识别到【唤息】按钮"));
-                    return false;
+                    Logger::log(QString("OCR无法识别到【唤息】按钮"));
+
+                    //点击唤息
+                    if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-yingdi.png", 0.60, false, true).isEmpty())
+                    {
+                        Logger::log(QString("OpenCV点击【唤息】失败"));
+                        return false;
+                    }
                 }
 
                 waitRandomWithEventProcessing(1200, 200);
@@ -1237,12 +1762,13 @@ namespace scenarios
 
         //等待战斗结束 总共180秒
         bool isEndOfBattle = false;
-        for (int i = 0; i < 60; ++i)
+        for (int i = 0; i < 60 && TaskRunner::instance().isRunning(); ++i)
         {
             Logger::log(QString("等待战斗结束 (%1/60)").arg(i + 1));
             waitWithEventProcessing(5000);
 
-            if (actions.yoloContainsLabels(0.60, {"common-popup-confirm"}, false))
+            //TODO 此处默认只处理 有万向赐福 的情况，没有的会造成无法退出
+            if (actions.yoloContainsLabels(0.50, {"common-popup-confirm"}, false))
             {
                 isEndOfBattle = true;
                 Logger::log(QString("战斗结束，领取奖励"));
@@ -1278,6 +1804,14 @@ namespace scenarios
             {
                 Logger::log(QString("战斗失败，退出任务!"));
                 return false;
+            }
+
+            //识别是否有“获得奖励”
+            if (!actions.ocrRecognizesAndClick("获得奖励", 0.55, false, QRectF(15.6, 10.4, 67.2, 72.4),
+                                              ocr::Enhance::Upscale).isEmpty())
+            {
+                Logger::log(QString("点击【获得奖励】"));
+                break;
             }
         }
         if (!isEndOfBattle)
