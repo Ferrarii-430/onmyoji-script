@@ -3,6 +3,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QRandomGenerator>
 #include <QString>
 #include <QStringList>
@@ -11,99 +12,418 @@
 #include "src/core/EventLoopUtils.h"
 #include "src/core/Logger.h"
 #include "src/core/ProfileStore.h"
+#include "src/core/SettingManager.h"
 #include "src/engine/ScriptActions.h"
 #include "src/engine/TaskRunner.h"
 #include "src/game/GameWindow.h"
 #include "src/utils/ScenarioHelpers.h"
+#include "src/utils/SoulPresetSwitcher.h"
 #include "src/vision/Geometry.h"
 
 using core::waitWithEventProcessing;
 using core::waitRandomWithEventProcessing;
 
-namespace scenarios {
-
-namespace {
-
-// ------------------------------
-// 常用全局参数（文件内各函数直接使用，无需逐层传参）
-// 按线程隔离：每个会话的任务在自己的 worker 线程执行，多标签页并发时互不影响
-// ------------------------------
-
-// 脚本动作入口：识别、点击、OCR/YOLO 等能力统一从这里调用
-thread_local ScriptActions& actions = ScriptActions::instance();
-
-// 截图模板目录：opencv 模板路径统一用 screenshotPath + "xxx.png" 拼接
-thread_local const QString screenshotPath = AppPaths::instance().screenshotPath();
-
-// 识别阈值：OCR 文字置信度 / YOLO 标签置信度，按实际游戏界面微调
-constexpr double kOcrScore = 0.6;
-constexpr double kYoloScore = 0.55;
-
-// 识别命中后是否在目标框内随机取点点击（false 则点击目标中心）
-constexpr bool kRandomClick = true;
-
-// 长流程轮询等待：每轮间隔（毫秒）与最多轮询次数
-constexpr int kPollInterval = 3000;
-constexpr int kPollCount = 20;
-
-} // namespace
-
-bool executeNarrowDomain()
+namespace scenarios
 {
-    Logger::log(QString("系统方案-狭间暗域：流程尚未实现（模板目录: %1）").arg(screenshotPath));
-
-    // 运行配置按方案 id 读取，取不到时用默认值兜底；
-    // 需要自定义参数时先在 config.json 该方案的 systemConfig 里加 key
-    // const QString configId = currentItem.id;
-    // const int exampleValue = getSystemConfigValue(configId, "exampleKey", 10).toInt(10);
-
-    // 常用写法：
-    // 模板图点击：actions.opencvRecognizesAndClick(screenshotPath + "narrow-domain-xxx.png", 0.65, true, false);
-    // OCR 点击：  actions.ocrRecognizesAndClick("确定", kOcrScore, kRandomClick, QRectF(), ocr::Enhance::Upscale);
-    // YOLO 判断：  actions.yoloContainsLabels(kYoloScore, {"common-exit-battle"}, false);
-    // 可被停止打断的轮询等待：
-    // for (int i = 0; i < kPollCount && TaskRunner::instance().isRunning(); ++i) {
-    //     waitRandomWithEventProcessing(kPollInterval, 300);
-    // }
-
-    bool isAttack = false;
-    for (int i = 0; i < 99; ++i)
+    namespace
     {
-        waitWithEventProcessing(3000);
-        QJsonArray isAttackData = actions.ocrRecognizes(QRectF(29.4, 0.0, 38.2, 14.1), ocr::Enhance::Upscale);
-        for (int j = 0; j < isAttackData.size(); ++j)
+        // ------------------------------
+        // 常用全局参数（文件内各函数直接使用，无需逐层传参）
+        // 按线程隔离：每个会话的任务在自己的 worker 线程执行，多标签页并发时互不影响
+        // ------------------------------
+
+        // 脚本动作入口：识别、点击、OCR/YOLO 等能力统一从这里调用
+        thread_local ScriptActions& actions = ScriptActions::instance();
+
+        // 截图模板目录：opencv 模板路径统一用 screenshotPath + "xxx.png" 拼接
+        thread_local const QString screenshotPath = AppPaths::instance().screenshotPath();
+
+        // 识别阈值：OCR 文字置信度 / YOLO 标签置信度，按实际游戏界面微调
+        constexpr double kOcrScore = 0.6;
+        constexpr double kYoloScore = 0.55;
+
+        // 识别命中后是否在目标框内随机取点点击（false 则点击目标中心）
+        constexpr bool kRandomClick = true;
+
+        // 长流程轮询等待：每轮间隔（毫秒）与最多轮询次数
+        constexpr int kPollInterval = 3000;
+        constexpr int kPollCount = 20;
+
+        // ------------------------------
+        // 代码内置的狭间配置数据
+        // 档位数值单位：万；档位数据基于难度【极】，其余等级难度请使用自定义自行配置。
+        // 新增/调整档位或区域时只改这里，弹窗与运行逻辑都从这里取数。
+        // ------------------------------
+        const QStringList& allRegionsData()
         {
-            QJsonObject item = isAttackData[i].toObject();
-            QString text = item["text"].toString();
-            if (text.contains("进攻中"))
+            static const QStringList regions = {
+                QStringLiteral("神龙区域"),
+                QStringLiteral("孔雀玉区域"),
+                QStringLiteral("白藏主区域"),
+                QStringLiteral("黑豹区域"),
+            };
+            return regions;
+        }
+
+        const QVector<NarrowDomainTierPreset>& leaderTierPresets()
+        {
+            static const QVector<NarrowDomainTierPreset> presets = {
+                {1, 0},
+                {2, 580},
+                {3, 2922},
+                {4, 8762},
+                {5, 14602},
+                {6, 35042},
+            };
+            return presets;
+        }
+
+        const QVector<NarrowDomainTierPreset>& viceLeaderTierPresets()
+        {
+            static const QVector<NarrowDomainTierPreset> presets = {
+                {1, 0},
+                {2, 338},
+                {3, 1682},
+                {4, 6722},
+                {5, 10082},
+                {6, 21842},
+            };
+            return presets;
+        }
+
+        const QVector<NarrowDomainTierPreset>& eliteTierPresets()
+        {
+            static const QVector<NarrowDomainTierPreset> presets = {
+                {1, 0},
+                {2, 874},
+                {3, 3496},
+                {4, 6116},
+                {5, 12232},
+            };
+            return presets;
+        }
+    } // namespace
+
+    // ------------------------------
+    // 狭间配置数据与读写
+    // ------------------------------
+
+    const QString& narrowDomainDifficultyTip()
+    {
+        static const QString tip = QStringLiteral("档位数据基于难度【极】，其余等级难度请使用自定义自行配置。");
+        return tip;
+    }
+
+    const QStringList& narrowDomainAllRegions()
+    {
+        return allRegionsData();
+    }
+
+    const QVector<NarrowDomainTierPreset>& narrowDomainTierPresets(NarrowDomainRole role)
+    {
+        switch (role)
+        {
+        case NarrowDomainRole::Leader:
+            return leaderTierPresets();
+        case NarrowDomainRole::ViceLeader:
+            return viceLeaderTierPresets();
+        case NarrowDomainRole::Elite:
+            return eliteTierPresets();
+        }
+        return leaderTierPresets();
+    }
+
+    QString narrowDomainRoleKey(NarrowDomainRole role)
+    {
+        switch (role)
+        {
+        case NarrowDomainRole::Leader:
+            return QStringLiteral("leader");
+        case NarrowDomainRole::ViceLeader:
+            return QStringLiteral("viceLeader");
+        case NarrowDomainRole::Elite:
+            return QStringLiteral("elite");
+        }
+        return QStringLiteral("leader");
+    }
+
+    QString narrowDomainRoleLabel(NarrowDomainRole role)
+    {
+        switch (role)
+        {
+        case NarrowDomainRole::Leader:
+            return QStringLiteral("首领");
+        case NarrowDomainRole::ViceLeader:
+            return QStringLiteral("副将");
+        case NarrowDomainRole::Elite:
+            return QStringLiteral("精英");
+        }
+        return QStringLiteral("首领");
+    }
+
+    NarrowDomainRoleConfig& narrowDomainRoleConfig(NarrowDomainConfig& config, NarrowDomainRole role)
+    {
+        switch (role)
+        {
+        case NarrowDomainRole::Leader:
+            return config.leader;
+        case NarrowDomainRole::ViceLeader:
+            return config.viceLeader;
+        case NarrowDomainRole::Elite:
+            return config.elite;
+        }
+        return config.leader;
+    }
+
+    const NarrowDomainRoleConfig& narrowDomainRoleConfig(const NarrowDomainConfig& config,
+                                                         NarrowDomainRole role)
+    {
+        switch (role)
+        {
+        case NarrowDomainRole::Leader:
+            return config.leader;
+        case NarrowDomainRole::ViceLeader:
+            return config.viceLeader;
+        case NarrowDomainRole::Elite:
+            return config.elite;
+        }
+        return config.leader;
+    }
+
+    int narrowDomainResolvedWan(const NarrowDomainRoleConfig& roleConfig, NarrowDomainRole role)
+    {
+        if (roleConfig.tier == 0)
+        {
+            return qMax(0, roleConfig.customWan);
+        }
+        for (const NarrowDomainTierPreset& preset : narrowDomainTierPresets(role))
+        {
+            if (preset.tier == roleConfig.tier)
             {
-                isAttack = true;
-                break;
+                return preset.valueWan;
+            }
+        }
+        return 0;
+    }
+
+    QString narrowDomainTierText(const NarrowDomainRoleConfig& roleConfig, NarrowDomainRole role)
+    {
+        const int valueWan = narrowDomainResolvedWan(roleConfig, role);
+        if (roleConfig.tier == 0)
+        {
+            return QStringLiteral("自定义(%1万)").arg(valueWan);
+        }
+        return QStringLiteral("%1档(%2万)").arg(roleConfig.tier).arg(valueWan);
+    }
+
+    NarrowDomainConfig defaultNarrowDomainConfig()
+    {
+        NarrowDomainConfig config;
+        const QStringList& regions = narrowDomainAllRegions();
+        for (int i = 0; i < regions.size() && i < kNarrowDomainRegionPickCount; ++i)
+        {
+            config.regions.append(regions.at(i));
+        }
+        // 三个等级默认都选 1 档（数值 0）
+        config.leader.tier = 1;
+        config.viceLeader.tier = 1;
+        config.elite.tier = 1;
+        return config;
+    }
+
+    NarrowDomainConfig narrowDomainConfigFromJson(const QJsonObject& json)
+    {
+        NarrowDomainConfig config = defaultNarrowDomainConfig();
+        if (json.isEmpty())
+        {
+            return config;
+        }
+
+        // 区域：只保留已知区域并去重；最多 2 个。缺字段时沿用默认值
+        if (json.contains(QStringLiteral("regions")))
+        {
+            config.regions.clear();
+            const QStringList& allRegions = narrowDomainAllRegions();
+            for (const QJsonValue& value : json.value(QStringLiteral("regions")).toArray())
+            {
+                const QString name = value.toString().trimmed();
+                if (!name.isEmpty() && allRegions.contains(name) && !config.regions.contains(name))
+                {
+                    config.regions.append(name);
+                }
+            }
+            if (config.regions.size() > kNarrowDomainRegionPickCount)
+            {
+                config.regions = config.regions.mid(0, kNarrowDomainRegionPickCount);
             }
         }
 
-        if (isAttack)
+        // 首领/副将/精英：阵容名称、档位序号、自定义数值
+        constexpr NarrowDomainRole kRoles[] = {
+            NarrowDomainRole::Leader,
+            NarrowDomainRole::ViceLeader,
+            NarrowDomainRole::Elite,
+        };
+        for (NarrowDomainRole role : kRoles)
         {
-            break;
-        } else
-        {
-            Logger::log(QString("狭间暗域【集结中】..."));
+            const QJsonValue roleValue = json.value(narrowDomainRoleKey(role));
+            if (!roleValue.isObject())
+            {
+                continue;
+            }
+            const QJsonObject roleObj = roleValue.toObject();
+            NarrowDomainRoleConfig roleConfig;
+            roleConfig.lineupName = roleObj.value(QStringLiteral("lineupName")).toString();
+            const int tier = roleObj.value(QStringLiteral("tier")).toInt(1);
+            if (tier == 0)
+            {
+                roleConfig.tier = 0;
+                roleConfig.customWan = qMax(0, roleObj.value(QStringLiteral("customWan")).toInt(0));
+            }
+            else
+            {
+                // 预设档位必须存在于内置档位表中，否则回落到 1 档
+                const QVector<NarrowDomainTierPreset>& presets = narrowDomainTierPresets(role);
+                bool valid = false;
+                for (const NarrowDomainTierPreset& preset : presets)
+                {
+                    if (preset.tier == tier)
+                    {
+                        valid = true;
+                        break;
+                    }
+                }
+                roleConfig.tier = valid ? tier : presets.first().tier;
+                roleConfig.customWan = 0;
+            }
+            narrowDomainRoleConfig(config, role) = roleConfig;
         }
-
-        if (i == 98)
-        {
-            Logger::log(QString("狭间暗域等待超时..."));
-            return false;
-        }
+        return config;
     }
-    Logger::log(QString("狭间暗【战斗开始】"));
+
+    QJsonObject narrowDomainConfigToJson(const NarrowDomainConfig& config)
+    {
+        QJsonObject json;
+        json[QStringLiteral("regions")] = QJsonArray::fromStringList(config.regions);
+
+        constexpr NarrowDomainRole kRoles[] = {
+            NarrowDomainRole::Leader,
+            NarrowDomainRole::ViceLeader,
+            NarrowDomainRole::Elite,
+        };
+        for (NarrowDomainRole role : kRoles)
+        {
+            const NarrowDomainRoleConfig& roleConfig = narrowDomainRoleConfig(config, role);
+            QJsonObject roleObj;
+            roleObj[QStringLiteral("lineupName")] = roleConfig.lineupName;
+            roleObj[QStringLiteral("tier")] = roleConfig.tier;
+            roleObj[QStringLiteral("customWan")] = qMax(0, roleConfig.customWan);
+            json[narrowDomainRoleKey(role)] = roleObj;
+        }
+        return json;
+    }
+
+    NarrowDomainConfig loadNarrowDomainConfig(const QString& configId)
+    {
+        const QString targetId = configId.isEmpty() ? currentItem.id : configId;
+        return narrowDomainConfigFromJson(getNarrowDomainConfig(targetId));
+    }
+
+    bool executeNarrowDomain()
+    {
+        // Logger::log(QString("系统方案-狭间暗域：流程尚未实现（模板目录: %1）").arg(screenshotPath));
+
+        // 运行配置按方案 id 读取，取不到时用默认值兜底；
+        // 需要自定义参数时先在 config.json 该方案的 systemConfig 里加 key
+        const QString configId = currentItem.id;
+        const QString schemeName = getSystemConfigValue(configId, "schemeName", "").toString();
+        // const QString lineupName = getSystemConfigValue(configId, "lineupName", "").toString();
+        const bool autoSwitchLineup = getSystemConfigValue(configId, "autoSwitchLineup", false).toBool();
+        Logger::log(QString("狭间暗域运行配置: 方案=%1")
+            .arg(schemeName));
+
+        // 狭间配置（区域 4 选 2 + 首领/副将/精英的阵容与档位）
+        const NarrowDomainConfig narrowConfig = loadNarrowDomainConfig(configId);
+        Logger::log(QStringLiteral("狭间暗域区域配置: %1")
+            .arg(narrowConfig.regions.isEmpty()
+                     ? QStringLiteral("(未配置)")
+                     : narrowConfig.regions.join(QStringLiteral("、"))));
+        Logger::log(QStringLiteral("狭间暗域档位提醒: %1").arg(narrowDomainDifficultyTip()));
+        constexpr NarrowDomainRole kRoles[] = {
+            NarrowDomainRole::Leader,
+            NarrowDomainRole::ViceLeader,
+            NarrowDomainRole::Elite,
+        };
+        for (NarrowDomainRole role : kRoles)
+        {
+            const NarrowDomainRoleConfig& roleConfig = narrowDomainRoleConfig(narrowConfig, role);
+            Logger::log(QStringLiteral("狭间暗域%1配置: 阵容=%2 | 档位=%3")
+                .arg(narrowDomainRoleLabel(role),
+                     roleConfig.lineupName.isEmpty() ? QStringLiteral("(未填)") : roleConfig.lineupName,
+                     narrowDomainTierText(roleConfig, role)));
+        }
+
+        Logger::log(QString("开始执行【狭间暗域】"));
+
+        // 常用写法：
+        // 模板图点击：actions.opencvRecognizesAndClick(screenshotPath + "narrow-domain-xxx.png", 0.65, true, false);
+        // OCR 点击：  actions.ocrRecognizesAndClick("确定", kOcrScore, kRandomClick, QRectF(), ocr::Enhance::Upscale);
+        // YOLO 判断：  actions.yoloContainsLabels(kYoloScore, {"common-exit-battle"}, false);
+        // 可被停止打断的轮询等待：
+        // for (int i = 0; i < kPollCount && TaskRunner::instance().isRunning(); ++i) {
+        //     waitRandomWithEventProcessing(kPollInterval, 300);
+        // }
+
+        //先换阵容和御魂
+        if (autoSwitchLineup)
+        {
+            //TODO 缺少点击式神录
+
+            //切换御魂流程
+            if (!utils::SoulPresetSwitcher::switchSoulPreset(schemeName, narrowConfig.leader.lineupName))
+            {
+                return false;
+            }
+        }
+
+        bool isAttack = false;
+        for (int i = 0; i < 99; ++i)
+        {
+            waitWithEventProcessing(3000);
+            QJsonArray isAttackData = actions.ocrRecognizes(QRectF(29.4, 0.0, 38.2, 14.1), ocr::Enhance::Upscale,
+                                                            kOcrScore);
+            for (int j = 0; j < isAttackData.size(); ++j)
+            {
+                QJsonObject item = isAttackData[i].toObject();
+                QString text = item["text"].toString();
+                if (text.contains("进攻中"))
+                {
+                    isAttack = true;
+                    break;
+                }
+            }
+
+            if (isAttack)
+            {
+                break;
+            }
+            else
+            {
+                Logger::log(QString("狭间暗域【集结中】..."));
+            }
+
+            if (i == 98)
+            {
+                Logger::log(QString("狭间暗域等待超时..."));
+                return false;
+            }
+        }
+        Logger::log(QString("狭间暗【战斗开始】"));
 
 
+        return false;
+    }
 
-    return false;
-}
-
-// 注册为系统方案：TaskRunner 按注册表调度（注册方式见 ScenarioRegistry.h）
-REGISTER_SCENARIO("SYSTEM_NARROW_DOMAIN", executeNarrowDomain, nullptr, false)
-
+    // 注册为系统方案：TaskRunner 按注册表调度（注册方式见 ScenarioRegistry.h）
+    REGISTER_SCENARIO("SYSTEM_NARROW_DOMAIN", executeNarrowDomain, nullptr, false)
 } // namespace scenarios

@@ -491,6 +491,55 @@ void updateBossConfig(const QString &filePath, const QString &configId, const QJ
 }
 
 // ------------------------------
+// 狭间暗域专属：狭间配置(narrowDomainConfig)
+// ------------------------------
+QJsonObject getNarrowDomainConfig(const QString &configId)
+{
+    const QString target = cleanString(configId);
+    for (const QJsonValue &val : m_configArray) {
+        if (!val.isObject()) {
+            continue;
+        }
+        const QJsonObject obj = val.toObject();
+        if (cleanString(obj["id"].toString()).compare(target, Qt::CaseInsensitive) == 0) {
+            return obj.value("narrowDomainConfig").toObject();
+        }
+    }
+    return QJsonObject();
+}
+
+void updateNarrowDomainConfig(const QString &filePath, const QString &configId,
+                              const QJsonObject &config)
+{
+    QJsonArray rootArray = m_configArray;
+    const QString target = cleanString(configId);
+
+    bool updated = false;
+    for (int i = 0; i < rootArray.size(); ++i) {
+        QJsonObject obj = rootArray[i].toObject();
+        if (cleanString(obj["id"].toString()).compare(target, Qt::CaseInsensitive) != 0) {
+            continue;
+        }
+        // 整份对象覆盖写：区域与三档首领配置一起保存
+        obj["narrowDomainConfig"] = config;
+        rootArray[i] = obj;
+        updated = true;
+        break;
+    }
+
+    if (!updated) {
+        Logger::log("未找到 narrowDomainConfig 所属方案: " + configId);
+        return;
+    }
+
+    // 同步内存并写回文件
+    m_configArray = rootArray;
+    if (saveJsonAtomically(filePath, rootArray)) {
+        Logger::log(QString("已保存狭间配置: %1").arg(configId.left(8)));
+    }
+}
+
+// ------------------------------
 // 配置导出 / 导入（带版本校验）
 // ------------------------------
 QString exportConfigToFile(const QString &targetFilePath)

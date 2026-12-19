@@ -91,7 +91,16 @@ bool surrenderBattle()
                 Logger::log(QString("未识别到【失败】，结束任务"));
                 return false;
             }
-            waitWithEventProcessing(8000);
+            waitWithEventProcessing(2000);
+
+            if (ScriptActions::instance().opencvRecognizesAndClick(screenshotPath + "battle-failure.png", 0.65, true, true).isEmpty())
+            {
+                Logger::log(QString("无法点击【失败】"));
+                return false;
+            }
+
+            waitRandomWithEventProcessing(2500, 200);
+
             return true;
         }
     }
@@ -140,7 +149,7 @@ bool waitForBattleEnd()
 int getNumberOfTickets()
 {
     ScriptActions& actions = ScriptActions::instance();
-    QJsonArray ticketsData = actions.ocrRecognizes(QRectF(76.5, 0.0, 23.5, 8.9), ocr::Enhance::Upscale);
+    QJsonArray ticketsData = actions.ocrRecognizes(QRectF(88.8, 0.0, 11.2, 8.9), ocr::Enhance::Upscale);
     if (ticketsData.isEmpty())
     {
         qWarning() << "门票检测异常：" << ticketsData;

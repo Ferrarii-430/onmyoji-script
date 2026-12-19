@@ -146,6 +146,8 @@ add_executable(qtTest WIN32
         src/game/capture/Dx11EntityScanner.h
         src/utils/ScenarioHelpers.cpp
         src/utils/ScenarioHelpers.h
+        src/utils/SoulPresetSwitcher.cpp
+        src/utils/SoulPresetSwitcher.h
 
         # ui: 界面层
         src/ui/main/mainwindow.cpp
@@ -162,6 +164,8 @@ add_executable(qtTest WIN32
         src/ui/bindWindow/BindWindowDialog.h
         src/ui/bossConfigForm/BossConfigDialog.cpp
         src/ui/bossConfigForm/BossConfigDialog.h
+        src/ui/narrowDomainConfigForm/NarrowDomainConfigDialog.cpp
+        src/ui/narrowDomainConfigForm/NarrowDomainConfigDialog.h
         src/ui/typeOpenCVForm/typeopencvform.cpp
         src/ui/typeOpenCVForm/typeopencvform.h
         src/ui/typeOpenCVForm/typeopencvform.ui

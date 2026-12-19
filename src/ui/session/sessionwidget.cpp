@@ -50,6 +50,7 @@
 #include "src/platform/WindowPicker.h"
 #include "src/ui/bindWindow/BindWindowDialog.h"
 #include "src/ui/bossConfigForm/BossConfigDialog.h"
+#include "src/ui/narrowDomainConfigForm/NarrowDomainConfigDialog.h"
 #include "src/ui/editTask/edittaskdialog.h"
 #include "src/ui/setting/settingdialog.h"
 #include "src/vision/ClassNameCache.h"
@@ -74,6 +75,14 @@ constexpr const char* kSuperGhostKingConfigIds[] = {
     "627CE2C8-01C9-4828-B4AE-4F5A360E7946", // 系统方案-超鬼王
     "7C0CE007-30B5-4560-92B9-1892E13A8C26"  // 系统方案-超鬼王(协同)
 };
+
+// 「狭间配置」入口只属于「系统方案-狭间暗域」，方案 id 与 config.json 一致
+constexpr const char* kNarrowDomainConfigId = "C3A7D2E1-5F84-4B69-9C0A-NARROWDOMAIN";
+
+bool isNarrowDomainScheme(const QString &configId)
+{
+    return configId.compare(QString::fromLatin1(kNarrowDomainConfigId), Qt::CaseInsensitive) == 0;
+}
 
 // 是否显示该方案的「阵容配置」按钮：先按 id 命中任一超鬼王方案，
 // 再看方案对象的 showBossConfig 字段是否有意关掉（缺省视为显示）
@@ -866,6 +875,38 @@ void sessionwidget::showSystemConfigForm(const QString &configId)
         });
 
         form->addRow(QStringLiteral("阵容配置"), entryRow);
+    }
+
+    // 「狭间配置」入口：只在狭间暗域方案出现，就一个按钮。
+    // 弹窗里配的是区域 4 选 2 与首领/副将/精英的阵容、档位，
+    // 随 config.json 的 narrowDomainConfig 持久化
+    if (isNarrowDomainScheme(configId)) {
+        auto *entryRow = new QWidget(m_systemConfigForm);
+        entryRow->setObjectName("systemConfigField");
+        auto *entryLayout = new QHBoxLayout(entryRow);
+        entryLayout->setContentsMargins(0, 0, 0, 0);
+        entryLayout->setSpacing(8);
+
+        auto *configBtn = new QPushButton(QStringLiteral("配置"), entryRow);
+        configBtn->setCursor(Qt::PointingHandCursor);
+        configBtn->setToolTip(QStringLiteral("配置狭间暗域的区域选择与首领/副将/精英阵容档位"));
+        entryLayout->addWidget(configBtn);
+        entryLayout->addStretch(1);
+
+        connect(configBtn, &QPushButton::clicked, this, [this, configId]() {
+            NarrowDomainConfigDialog dialog(
+                m_selectedItem.taskName,
+                scenarios::loadNarrowDomainConfig(configId), this);
+            if (dialog.exec() != QDialog::Accepted) {
+                return;
+            }
+            updateNarrowDomainConfig(AppPaths::instance().configPath(), configId,
+                                     scenarios::narrowDomainConfigToJson(dialog.config()));
+            // 狭间配置存在 config.json 里，属于全局数据：其他标签页同步刷新
+            emit profilesChanged(configId);
+        });
+
+        form->addRow(QStringLiteral("狭间配置"), entryRow);
     }
 
     // 控件登记表：visibleWhen 需要按 key 找到依赖项的下拉框

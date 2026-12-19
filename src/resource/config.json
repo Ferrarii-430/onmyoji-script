@@ -73,9 +73,47 @@
     {
         "id": "C3A7D2E1-5F84-4B69-9C0A-NARROWDOMAIN",
         "name": "系统方案-狭间暗域",
-        "visible": false,
+        "visible": true,
         "type": "system",
         "tip": "狭间暗域系统方案，具体流程待补充。",
+        "systemConfig": [
+            {
+                "key": "autoSwitchLineup",
+                "label": "自动阵容",
+                "control": "switch",
+                "value": false,
+                "tip": "开启后自动进式神录切换阵容御魂。"
+            },
+            {
+                "key": "schemeName",
+                "label": "方案名称",
+                "control": "input",
+                "value": "寮活动",
+                "placeholder": "输入方案名称",
+                "tip": "当前狭间暗域使用的方案分组名称。"
+            }
+        ],
+        "narrowDomainConfig": {
+            "regions": [
+                "神龙区域",
+                "孔雀玉区域"
+            ],
+            "leader": {
+                "lineupName": "",
+                "tier": 1,
+                "customWan": 0
+            },
+            "viceLeader": {
+                "lineupName": "",
+                "tier": 1,
+                "customWan": 0
+            },
+            "elite": {
+                "lineupName": "",
+                "tier": 1,
+                "customWan": 0
+            }
+        },
         "steps": [
             {
                 "identifyErrorHandle": "next",

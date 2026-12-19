@@ -186,39 +186,49 @@ bool executeArena()
 bool getNumberOfFraction()
 {
     // 一次性读取，不轮询、不监听：走到这里取到值就返回。
-    // 优先从内存读：荣誉值那块字太小（窗口 745x420 时字高十几像素），
-    // OCR 容易把旁边同样 a/b 格式的数值（a/2200、a/1600、a/5000）一起框进来。
-    // 分母是荣誉周上限，用它来锁定目标那条。
-    if (UiTextReader::instance().bind(GameWindow::instance().currentPid())) {
+    // 优先 OCR 读取；OCR 失败或识别结果异常（为空、格式不对、数值非法、分母不是荣誉周上限）
+    // 时回退内存读取兜底。分母是荣誉周上限，用它锁定荣誉值那一条。
+    ScriptActions& actions = ScriptActions::instance();
+    // 荣誉值区域极小（约窗口高度 3%）且为暗底亮字，开启放大增强提高识别率
+    QJsonArray fractionData = actions.ocrRecognizes(QRectF(13.0, 87.8, 10.0, 3.2), ocr::Enhance::Upscale);
+    QString ocrError;
+    if (fractionData.empty())
+    {
+        ocrError = QStringLiteral("OCR 未识别到荣誉值");
+    } else
+    {
+        // 正常来说只会有一个文字
+        const QString text = fractionData[0].toObject()["text"].toString().trimmed();
+        const QStringList parts = text.split("/");
+        bool curOk = false;
+        bool capOk = false;
+        const int cur = parts.size() >= 2 ? parts[0].trimmed().toInt(&curOk) : 0;
+        const int cap = parts.size() >= 2 ? parts[1].trimmed().toInt(&capOk) : 0;
+        if (curOk && capOk && cap == kHonorMax)
+        {
+            Logger::log(QString("当前斗技荣誉值：%1").arg(text));
+            return cur >= cap;
+        }
+        ocrError = QString("OCR 识别荣誉值异常：%1").arg(text);
+    }
+    Logger::log(ocrError + QStringLiteral("，回退内存读取"));
+
+    if (UiTextReader::instance().bind(GameWindow::instance().currentPid()))
+    {
         int cur = 0;
         int cap = 0;
         QString raw;
-        if (UiTextReader::instance().readFractionOnce(kHonorMax, &cur, &cap, &raw)) {
+        if (UiTextReader::instance().readFractionOnce(kHonorMax, &cur, &cap, &raw))
+        {
             Logger::log(QString("当前斗技荣誉值：%1").arg(raw));
             return cur >= cap;
         }
-        Logger::log(QString("未读到荣誉值，回退 OCR 识别"));
-    }
-
-    ScriptActions& actions = ScriptActions::instance();
-    // 荣誉值区域极小（约窗口高度 3%）且为暗底亮字，开启全部增强提高识别率
-    QJsonArray fractionData = actions.ocrRecognizes(QRectF(13.0, 87.8, 10.0, 3.2), ocr::Enhance::Upscale);
-    if (fractionData.empty())
+        Logger::log(QString("内存未读到荣誉值"));
+    } else
     {
-        return false;
+        Logger::log(QString("内存绑定游戏进程失败"));
     }
-    //正常来说只会有一个文字
-    QJsonObject item = fractionData[0].toObject();
-    const QString text = item["text"].toString();
-    Logger::log(QString("当前斗技荣誉值：") + text);
-    const QStringList parts = text.split("/");
-    if (parts.size() < 2)
-    {
-        Logger::log(QString("荣誉值文本缺少「/」，解析失败：") + text);
-        return false;
-    }
-    return comparesEqual(parts[0], parts[1]);
-    // return fraction.toInt();
+    return false;
 }
 
 // 注册为系统方案：TaskRunner 按注册表调度（注册方式见 ScenarioRegistry.h）

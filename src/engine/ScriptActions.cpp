@@ -1449,6 +1449,7 @@ QString ScriptActions::yoloRecognizesAndClickImpl(const double threshold, const 
 
     cv::Point clickPt;
     cv::Rect matchRect;
+    float matchConfidence = 0.0f;
     auto final_detections = YOLODetector::getInstance().detect(captureImg, threshold);
 
     // 在图像上绘制检测结果
@@ -1464,12 +1465,19 @@ QString ScriptActions::yoloRecognizesAndClickImpl(const double threshold, const 
         {
             //找到需要的目标标签
             matchRect = det.bbox;
+            matchConfidence = det.confidence;
             //此处写法默认最后一个 也可视作随机
         }
     }
 
     if (!matchRect.empty())
     {
+        // 命中目标的识别分数：日志里带出置信度与阈值，便于排查误识别/漏识别
+        Logger::log(QString("YOLO命中目标 %1 置信度=%2（阈值=%3）")
+                    .arg(targetLabelName)
+                    .arg(matchConfidence, 0, 'f', 4)
+                    .arg(threshold, 0, 'f', 2));
+
         // 随机点击点：按 exclude 比例避开四边边框条带
         clickPt = randomClick
             ? randomClickPoint(matchRect, exclude)
@@ -1484,8 +1492,9 @@ QString ScriptActions::yoloRecognizesAndClickImpl(const double threshold, const 
         drawClickMarker(captureImg, clickPt);
 
         GameWindow::instance().clickInWindow(clickPt,
-            QString("YOLO标签 %1 (%2,%3)")
-                .arg(targetLabelName).arg(clickPt.x).arg(clickPt.y));
+            QString("YOLO标签 %1 置信度=%2 (%3,%4)")
+                .arg(targetLabelName).arg(matchConfidence, 0, 'f', 4)
+                .arg(clickPt.x).arg(clickPt.y));
     }else
     {
         Logger::log(QString("未识别到指定目标"));
@@ -1528,18 +1537,15 @@ std::vector<Detection> ScriptActions::yoloRecognizes(const double threshold)
     }
 
     // 输出识别结果日志（置信度阈值=threshold，低于该分数的已在检测阶段过滤）
-    if (false)
-    {
-        Logger::log(QString("YOLO 识别完成：共 %1 个目标（置信度阈值=%2）")
-                      .arg(final_detections.size())
-                      .arg(threshold, 0, 'f', 2));
-        for (const auto& det : final_detections) {
-            Logger::log(QString("  - %1  置信度=%2  位置=[%3,%4,%5x%6]")
-                            .arg(det.className)
-                            .arg(det.confidence, 0, 'f', 4)
-                            .arg(det.bbox.x).arg(det.bbox.y)
-                            .arg(det.bbox.width).arg(det.bbox.height));
-        }
+    Logger::log(QString("YOLO 识别完成：共 %1 个目标（置信度阈值=%2）")
+                  .arg(final_detections.size())
+                  .arg(threshold, 0, 'f', 2));
+    for (const auto& det : final_detections) {
+        Logger::log(QString("  - %1  置信度=%2  位置=[%3,%4,%5x%6]")
+                        .arg(det.className)
+                        .arg(det.confidence, 0, 'f', 4)
+                        .arg(det.bbox.x).arg(det.bbox.y)
+                        .arg(det.bbox.width).arg(det.bbox.height));
     }
 
     saveResultAndShow(captureImg);
@@ -1638,8 +1644,9 @@ void ScriptActions::clickDetection(const Detection& det, bool randomClick, const
     }
 
     GameWindow::instance().clickInWindow(physicalClickPt,
-        QString("YOLO标签 %1 (%2,%3)")
-            .arg(labelName).arg(physicalClickPt.x).arg(physicalClickPt.y));
+        QString("YOLO标签 %1 置信度=%2 (%3,%4)")
+            .arg(labelName).arg(det.confidence, 0, 'f', 4)
+            .arg(physicalClickPt.x).arg(physicalClickPt.y));
 }
 
 QString ScriptActions::clickFirstDetectionByLabels(const QStringList& targetLabels, double threshold,

@@ -275,16 +275,16 @@ namespace scenarios
                         Logger::log(QString("已点击【幸运宝匣】"));
                     }
 
-                    waitRandomWithEventProcessing(2000, 200);
+                    waitRandomWithEventProcessing(3000, 200);
 
                     //点击开启
-                    if (actions.opencvRecognizesAndClick(screenshotPath() + "turn-on.png", 0.70, false, true).isEmpty())
+                    if (actions.opencvRecognizesAndClick(screenshotPath() + "turn-on.png", 0.60, false, true).isEmpty())
                     {
                         Logger::log(QString("点击【开启】失败"));
                         return false;
                     }
 
-                    waitRandomWithEventProcessing(1200, 200);
+                    waitRandomWithEventProcessing(2000, 200);
 
                     //识别是否有“获得奖励”
                     if (actions.ocrRecognizesAndClick("获得奖励", 0.55, false, QRectF(15.6, 10.4, 67.2, 72.4),
@@ -370,7 +370,7 @@ namespace scenarios
                 //     return false;
                 // }
 
-                waitRandomWithEventProcessing(2000, 200);
+                waitRandomWithEventProcessing(2500, 200);
 
                 //精英会选择2次技能
                 //开始选择技能
@@ -379,6 +379,8 @@ namespace scenarios
                     Logger::log(QString("技能选择异常"));
                     return false;
                 }
+
+                waitRandomWithEventProcessing(2000, 200);
 
                 //识别是否有“获得奖励”
                 if (actions.ocrRecognizesAndClick("获得奖励", 0.55, false, QRectF(15.6, 10.4, 67.2, 72.4),
@@ -405,21 +407,24 @@ namespace scenarios
             Logger::log(QString("进入【鏖战】"));
             //只打技能怪物
             bool hasSkill = false;
-            for (int i = 0; i < 5; ++i)
+            for (int i = 0; i < 8; ++i)
             {
                 //点击技能
-                if (!actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-skill.png", 0.55, false, true).
+                if (!actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-skill2.png", 0.6, false, true).
                              isEmpty())
                 {
                     Logger::log(QString("点击【技能】"));
                     hasSkill = true;
                     break;
                 }
-                waitWithEventProcessing(1000);
+                waitWithEventProcessing(500);
             }
             if (!hasSkill)
             {
                 Logger::log(QString("无法识别到【技能】"));
+
+                //备选方案, 直接固定roi点击
+
                 return false;
             }
 
@@ -466,6 +471,8 @@ namespace scenarios
                 return false;
             }
 
+            waitRandomWithEventProcessing(2000, 200);
+
             //识别是否有“获得奖励”
             if (actions.ocrRecognizesAndClick("获得奖励", 0.55, false, QRectF(15.6, 10.4, 67.2, 72.4),
                                               ocr::Enhance::Upscale).isEmpty())
@@ -507,46 +514,54 @@ namespace scenarios
             }
 
             //TODO 需要获取货币数量，否则无法购买，正常都是够的
-            // int goldNum = getCurrentGoldCoin();
-
-            //寻找柔风细雨
-            if (!actions.ocrRecognizesAndClick("柔风细雨", 0.55, false, QRectF(49.8, 9.2, 50.2, 90.8),
-                                              ocr::Enhance::Upscale).isEmpty())
+            int goldNum = getCurrentGoldCoin();
+            if (goldNum == -1)
             {
-                waitRandomWithEventProcessing(1500, 200);
 
-                if (actions.yoloRecognizesAndClick(0.75, false, "common-btn-yellow_confirm").isEmpty())
-                {
-                    Logger::log(QString("无法识别到【确定】按钮"));
-                    return false;
-                }
-
-                skillLevel++;
-            }
-
-            //向下滑动
-            if (actions.swipeBetweenPoints(QPointF(72.9, 73.2), QPointF(75.5, 25.5),
-                                           SETTING_CONFIG.getMouseControlMode(), 500).isEmpty())
-            {
-                Logger::log(QString("滑动失败"));
                 return false;
             }
-
-            waitRandomWithEventProcessing(1500, 200);
-
-            //寻找柔风细雨
-            if (!actions.ocrRecognizesAndClick("柔风细雨", 0.55, false, QRectF(49.8, 9.2, 50.2, 90.8),
-                                              ocr::Enhance::Upscale).isEmpty())
+            //有钱再进去买
+            if (goldNum >= 400)
             {
-                waitRandomWithEventProcessing(1500, 200);
-
-                if (actions.yoloRecognizesAndClick(0.75, false, "common-btn-yellow_confirm").isEmpty())
+                //寻找柔风细雨
+                if (!actions.ocrRecognizesAndClick("柔风细雨", 0.55, false, QRectF(49.8, 9.2, 50.2, 90.8),
+                                                  ocr::Enhance::Upscale).isEmpty())
                 {
-                    Logger::log(QString("无法识别到【确定】按钮"));
+                    waitRandomWithEventProcessing(1500, 200);
+
+                    if (actions.yoloRecognizesAndClick(0.75, false, "common-btn-yellow_confirm").isEmpty())
+                    {
+                        Logger::log(QString("无法识别到【确定】按钮"));
+                        return false;
+                    }
+
+                    skillLevel++;
+                }
+
+                //向下滑动
+                if (actions.swipeBetweenPoints(QPointF(72.9, 73.2), QPointF(75.5, 25.5),
+                                               SETTING_CONFIG.getMouseControlMode(), 500).isEmpty())
+                {
+                    Logger::log(QString("滑动失败"));
                     return false;
                 }
 
-                skillLevel++;
+                waitRandomWithEventProcessing(1500, 200);
+
+                //寻找柔风细雨
+                if (!actions.ocrRecognizesAndClick("柔风细雨", 0.55, false, QRectF(49.8, 9.2, 50.2, 90.8),
+                                                  ocr::Enhance::Upscale).isEmpty())
+                {
+                    waitRandomWithEventProcessing(1500, 200);
+
+                    if (actions.yoloRecognizesAndClick(0.75, false, "common-btn-yellow_confirm").isEmpty())
+                    {
+                        Logger::log(QString("无法识别到【确定】按钮"));
+                        return false;
+                    }
+
+                    skillLevel++;
+                }
             }
 
             waitRandomWithEventProcessing(1500, 200);
@@ -647,7 +662,7 @@ namespace scenarios
         constexpr ClickExclude chooseExclude{0.1, 0.1, 0.1, 0.1};
         if (skillLevel >= 5)
         {
-            if (actions.ocrRecognizesAndClickNearestX("万相之赐", skillName, 0.55, true,
+            if (actions.ocrRecognizesAndClickNearestX("选择", "万相之赐", 0.55, true,
                                                       QRectF(0, 0, 100, 100), ocr::Enhance::Upscale,
                                                       chooseExclude).isEmpty())
             {
@@ -697,7 +712,7 @@ namespace scenarios
                                                           chooseExclude).isEmpty())
                 {
                     Logger::log(QString("未找到并点击技能【%1】的【选择】").arg(skillName));
-                    if (actions.ocrRecognizesAndClickNearestX("万相之赐", skillName, 0.55, true,
+                    if (actions.ocrRecognizesAndClickNearestX("选择", "万相之赐", 0.55, true,
                                                               QRectF(0, 0, 100, 100), ocr::Enhance::Upscale,
                                                               chooseExclude).isEmpty())
                     {
@@ -709,7 +724,7 @@ namespace scenarios
             } else
             {
                 //钱不够直接选万相之赐
-                if (actions.ocrRecognizesAndClickNearestX("万相之赐", skillName, 0.55, true,
+                if (actions.ocrRecognizesAndClickNearestX("选择", "万相之赐", 0.55, true,
                                                       QRectF(0, 0, 100, 100), ocr::Enhance::Upscale,
                                                       chooseExclude).isEmpty())
                 {
@@ -1223,8 +1238,8 @@ namespace scenarios
 
     int getCurrentGoldCoin()
     {
-        const QJsonArray goldCoinData = actions.ocrRecognizes(QRectF(85.1, 0.0, 14.9, 12.8),
-                                                              ocr::Enhance::Upscale | ocr::Enhance::Grayscale);
+        const QJsonArray goldCoinData = actions.ocrRecognizes(QRectF(90.5, 0.0, 9.5, 10.4),
+                                                              ocr::Enhance::Upscale | ocr::Enhance::Grayscale, 0.6);
 
         // OCR 文本形如「800」，提取其中的数字作为当前货币数量
         static const QRegularExpression digitsRe(QStringLiteral("(\\d+)"));
@@ -1307,7 +1322,7 @@ namespace scenarios
         if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-turn-on-v1.png", 0.60, false, false).
                     isEmpty())
         {
-            Logger::log(QString("点击【开启】失败"));
+            Logger::log(QString("点击【开启v1】失败"));
             //此时可能是继续
             if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-next.png", 0.60, false, false).isEmpty())
             {
@@ -1318,14 +1333,8 @@ namespace scenarios
             {
                 isNext = true;
                 Logger::log(QString("当前为：【继续挑战】模式"));
-            }
-        }
 
-        if (autoSwitchLineup)
-        {
-            if (isNext)
-            {
-                waitRandomWithEventProcessing(2000, 200);
+                waitRandomWithEventProcessing(4000, 200);
                 //继续模式需要多点击一次备战
                 if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-prepare-war.png", 0.60, false, false)
                            .isEmpty())
@@ -1333,8 +1342,14 @@ namespace scenarios
                     Logger::log(QString("点击【备战】失败"));
                     return false;
                 }
-            }
 
+                //读取技能等级
+                skillLevel = getSkillLevelFromMemory();
+            }
+        }
+
+        if (autoSwitchLineup)
+        {
             waitRandomWithEventProcessing(5000, 500);
 
             //点击式神录切换御魂
@@ -1570,42 +1585,38 @@ namespace scenarios
             }
         }
 
-        waitRandomWithEventProcessing(2000, 200);
+        waitRandomWithEventProcessing(3000, 200);
 
         if (isNext)
         {
-            //继续模式
-            if (autoSwitchLineup)
+            // 点击返回
+            if (actions.yoloRecognizesAndClick(0.60, false, "common-exit-blue").isEmpty())
             {
-                // 点击返回
-                if (actions.yoloRecognizesAndClick(0.60, false, "common-exit-blue").isEmpty())
-                {
-                    Logger::log(QString("无法识别到【蓝色返回】按钮"));
-                    return false;
-                }
+                Logger::log(QString("无法识别到【蓝色返回】按钮"));
+                return false;
             }
         }
         else
         {
             //默认模式
-            if (autoSwitchLineup)
+            //点击确认
+            waitRandomWithEventProcessing(2000, 200);
+
+            if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-confirm.png", 0.60, false, true).
+                        isEmpty())
             {
-                //点击确认
-                if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-confirm.png", 0.65, false, false).
-                            isEmpty())
-                {
-                    Logger::log(QString("点击【确认】失败"));
-                    return false;
-                }
+                Logger::log(QString("点击【确认】失败"));
+                return false;
             }
 
             waitRandomWithEventProcessing(2000, 200);
 
             //点击开启
-            if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-turn-on-v2.png", 0.65, false, false).
+            Logger::log(QString("点击【开启v2】"));
+            if (actions.opencvRecognizesAndClick(screenshotPath() + "six-gates-turn-on-v2.png", 0.60, false, true).
                         isEmpty())
             {
-                Logger::log(QString("点击【开启】失败"));
+                Logger::log(QString("点击【开启v2】失败"));
                 return false;
             }
 
@@ -1614,6 +1625,7 @@ namespace scenarios
             //点击确认开启副本
             if (actions.yoloContainsLabels(0.60, {"common-popup-confirm"}, false))
             {
+                waitRandomWithEventProcessing(1000, 200);
                 if (actions.yoloRecognizesAndClick(0.80, false, "common-btn-yellow_confirm").isEmpty())
                 {
                     Logger::log(QString("无法识别到【确定】按钮"));
@@ -1768,8 +1780,17 @@ namespace scenarios
             waitWithEventProcessing(5000);
 
             //TODO 此处默认只处理 有万向赐福 的情况，没有的会造成无法退出
-            if (actions.yoloContainsLabels(0.50, {"common-popup-confirm"}, false))
+            if (actions.ocrContainsText("使用", 0.70, QRectF(29.4, 27.3, 41.7, 43.8),ocr::Enhance::Upscale))
             {
+
+                waitRandomWithEventProcessing(1500, 200);
+
+                if (actions.yoloRecognizesAndClick(0.6, false, "common-btn-yellow_confirm").isEmpty())
+                {
+                    Logger::log(QString("无法识别到【确定】按钮"));
+                    return false;
+                }
+
                 isEndOfBattle = true;
                 Logger::log(QString("战斗结束，领取奖励"));
 

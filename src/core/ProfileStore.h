@@ -77,13 +77,28 @@ void updateBossConfig(const QString &filePath, const QString &configId, const QJ
 QJsonObject findBossConfig(const QString &configId, const QString &bossName);
 
 // ------------------------------
+// 狭间暗域专属：狭间配置(narrowDomainConfig)
+// 只属于「系统方案-狭间暗域」，存在方案对象顶层，结构见 NarrowDomain.h：
+//   { "regions": ["神龙区域", "孔雀玉区域"],
+//     "leader": { "lineupName": "", "tier": 1, "customWan": 0 },
+//     "viceLeader": { ... }, "elite": { ... } }
+// regions 为 4 选 2 的区域名；tier 为预设档位序号(1 起)，0 表示自定义，
+// customWan 为自定义档位数值（单位：万）。随 config.json 一起持久化，
+// 也会被配置导出/导入带上。
+// ------------------------------
+QJsonObject getNarrowDomainConfig(const QString &configId);
+void updateNarrowDomainConfig(const QString &filePath, const QString &configId,
+                              const QJsonObject &config);
+
+// ------------------------------
 // 配置导出 / 导入（带版本校验）
 // ------------------------------
 // 当前配置格式版本：config.json 本体保持裸数组格式不变，版本号仅写入导出文件。
 // 新增配置字段时递增此值；导入低版本文件时缺失字段由各读取处的默认值兜底
 // （如 TaskRunner 的 step["excludeLeft"].toDouble(0.0)），只降级不崩溃。
 // v2：系统方案新增顶层 bossConfig（超鬼王鬼王列表）。
-constexpr int kConfigVersion = 2;
+// v3：系统方案新增顶层 narrowDomainConfig（狭间暗域区域与首领档位配置）。
+constexpr int kConfigVersion = 3;
 
 // 导出当前全部方案到 targetFilePath（带 app/appVersion/configVersion/exportedAt/programs 包装）。
 // 成功返回空字符串，失败返回错误信息（用于 UI 弹窗提示）
