@@ -115,11 +115,22 @@ bool executeArena()
             readied = true;
             break;
         }
-        waitWithEventProcessing(200);
+
+        waitWithEventProcessing(300);
+
         if (!actions.opencvRecognizesAndClick(screenshotPath + "arena-auto-battle.png", 0.65, true, true).isEmpty())
         {
             readied = true;
             break;
+        }
+
+        //可能在这个阶段对手会直接投降
+        waitWithEventProcessing(300);
+
+        if (!actions.opencvRecognizesAndClick(screenshotPath + "battle-victory.png", 0.65, true, true).isEmpty())
+        {
+            Logger::log(QString("对手投降，直接结算【胜利】"));
+            return true;
         }
     }
     if (!readied) {
