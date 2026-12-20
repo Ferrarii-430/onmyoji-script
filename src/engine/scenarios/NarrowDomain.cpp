@@ -329,6 +329,44 @@ namespace scenarios
         return narrowDomainConfigFromJson(getNarrowDomainConfig(targetId));
     }
 
+    const QVector<QRectF>& getAreaRectF()
+    {
+        static const QVector<QRectF> roiArray = {
+            {9.8, 20.2, 5.2, 8.9}, //神龙
+            {10.0, 38.3, 5.2, 8.9}, //孔雀
+            {10.1, 57.9, 5.2, 8.9}, //白藏主
+            {10.6, 75.7, 5.2, 8.9} //黑豹
+        };
+        return roiArray;
+    }
+
+    const QVector<QRectF>& getLeaderRectF()
+    {
+        static const QVector<QRectF> roiArray = {
+            {53.5, 22.0, 5.2, 8.9}
+        };
+        return roiArray;
+    }
+
+    const QVector<QRectF>& getViceLeaderRectF()
+    {
+        static const QVector<QRectF> roiArray = {
+            {42.1, 41.3, 5.2, 8.9},
+            {66.5, 41.9, 5.2, 8.9}
+        };
+        return roiArray;
+    }
+
+    const QVector<QRectF>& getEliteRectF()
+    {
+        static const QVector<QRectF> roiArray = {
+            {35.0, 58.5, 5.2, 8.9},
+            {53.7, 58.2, 5.2, 8.9},
+            {72.6, 58.2, 5.2, 8.9}
+        };
+        return roiArray;
+    }
+
     bool executeNarrowDomain()
     {
         // Logger::log(QString("系统方案-狭间暗域：流程尚未实现（模板目录: %1）").arg(screenshotPath));
@@ -377,7 +415,14 @@ namespace scenarios
         //先换阵容和御魂
         if (autoSwitchLineup)
         {
-            //TODO 缺少点击式神录
+            if (actions.ocrRecognizesAndClick("式神录", 0.55, true, QRectF(86.0, 32.9, 14.0, 45.6), ocr::Enhance::Upscale).
+                        isEmpty())
+            {
+                Logger::log(QString("点击【式神录】失败"));
+                return false;
+            }
+
+            waitRandomWithEventProcessing(2500, 200);
 
             //切换御魂流程
             if (!utils::SoulPresetSwitcher::switchSoulPreset(schemeName, narrowConfig.leader.lineupName))
@@ -419,6 +464,15 @@ namespace scenarios
             }
         }
         Logger::log(QString("狭间暗【战斗开始】"));
+
+        if (actions.ocrRecognizesAndClick("战报", 0.55, true, QRectF(86.0, 32.9, 14.0, 45.6), ocr::Enhance::Upscale).
+                    isEmpty())
+        {
+            Logger::log(QString("点击【战报】失败"));
+            return false;
+        }
+
+        waitRandomWithEventProcessing(1500, 200);
 
 
         return false;

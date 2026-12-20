@@ -67,6 +67,25 @@ bool executeArena()
     const bool automaticStop    = getSystemConfigValue(configId, "automaticStop", true).toBool(true);
     Logger::log(QString("自动斗技运行配置: 刷满信誉值自动停止=%1").arg(automaticStop));
 
+    //开始前的检测
+    //有两种情况 升段 和 领取每周奖励
+    if (!actions.opencvRecognizesAndClick(screenshotPath + "battle_end.png", 0.65, true, true).isEmpty())
+    {
+        Logger::log(QString("结算周胜场奖励"));
+    }
+
+    waitRandomWithEventProcessing(1500,200);
+
+    if (actions.ocrContainsText("点击空白处跳过", kOcrScore, QRectF(19.4, 67.6, 60.4, 32.4), ocr::Enhance::Upscale))
+    {
+        if (actions.ocrRecognizesAndClick("点击空白处跳过", kOcrScore, randomClick, QRectF(19.4, 67.6, 60.4, 32.4), ocr::Enhance::Upscale).isEmpty())
+        {
+            return false;
+        }
+    }
+
+    waitRandomWithEventProcessing(1500,200);
+
     // 0. 判断斗技荣誉值是否已刷满
     // actions.ocrRecognizes(QRectF(80, 0, 100, 10));
     bool fraction = getNumberOfFraction();
@@ -77,7 +96,7 @@ bool executeArena()
     }
 
     // 1. 点击「开始匹配」（部分界面按钮文案仅为「匹配」，两者都尝试）
-    QString matchClick = actions.ocrRecognizesAndClick("战", kOcrScore, randomClick, QRectF(86.1, 75.7, 13.9, 17.5), ocr::Enhance::Upscale);
+    QString matchClick = actions.ocrRecognizesAndClick("战", kOcrScore, false, QRectF(86.1, 75.7, 13.9, 17.5), ocr::Enhance::Upscale);
     if (matchClick.isEmpty()) {
         Logger::log(QString("未找到匹配按钮，可能不在斗技界面，结束本次执行"));
         return false;
@@ -122,7 +141,7 @@ bool executeArena()
         {
             Logger::log(QString("已进入斗技战斗"));
             waitWithEventProcessing(5000);
-            if (!actions.ocrRecognizesAndClick("手动", 0.5, randomClick, QRectF(1.0, 86.8, 16.5, 13.2), ocr::Enhance::All).isEmpty())
+            if (!actions.ocrRecognizesAndClick("手动", 0.55, randomClick, QRectF(0.0, 76.4, 18.7, 23.6), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())
             {
                 //有手动就点一下 没有不用管，反正时间到了会自动
                 Logger::log(QString("开启自动战斗"));
