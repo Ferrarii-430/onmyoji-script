@@ -34,6 +34,7 @@ class UiTextReader
 public:
     struct Item {
         uint64_t recordAddr = 0; // 绘制项地址
+        uint64_t regionBase = 0; // 所属内存区域基址（同一 UI 面板的文本记录通常在同一区域）
         uint64_t textAddr = 0;   // 文本指针（每次读取都可能变化）
         QString font;            // 字体路径
         QString text;            // 当前显示的文字

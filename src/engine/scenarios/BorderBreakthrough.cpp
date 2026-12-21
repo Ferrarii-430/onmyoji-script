@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <QDebug>
 #include <QJsonObject>
+#include <QRegularExpression>
+#include <QSet>
 #include <QString>
 #include <vector>
 
@@ -14,6 +16,7 @@
 #include "src/engine/ScriptActions.h"
 #include "src/engine/TaskRunner.h"
 #include "src/game/GameWindow.h"
+#include "src/game/UiTextReader.h"
 #include "src/vision/Geometry.h"
 
 using core::waitWithEventProcessing;
@@ -25,6 +28,8 @@ namespace {
 
 // 结界正常为 3x3 共 9 个框
 constexpr int kRealmBoxCount = 9;
+// 结界突破门票上限（界面顶部显示的「29/30」里的 30）
+constexpr int kTicketMax = 30;
 // 投4策略固定对下标 1/3/5/7 的结界投降以保留当前等级
 constexpr int kSurrenderIndices[] = {1, 3, 5, 7};
 
@@ -144,24 +149,134 @@ bool waitForBattleEnd()
     return false;
 }
 
+// 从内存读取当前门票数量：界面顶部的 UI 文本形如「29/30」，分母 30 为门票上限。
+// 用 UiTextReader 扫描界面文本（与斗技荣誉值同一条读取链路，走 ntdll 不经过 OCR）。
+// 一次性读取：缓存命中毫秒级返回；没找到就强制重扫一次再找。失败返回 -1。
+int getNumberOfTicketsFromMemory()
+{
+    UiTextReader& reader = UiTextReader::instance();
+    if (!reader.bind(GameWindow::instance().currentPid()))
+    {
+        Logger::log(QStringLiteral("门票内存读取失败：无法打开游戏进程"));
+        return -1;
+    }
+
+    // 文本里提取「分子/分母」，分母等于门票上限 30 的即为候选（排除更长数字串的误匹配）。
+    // 注意界面上可能有别的「x/30」（实测皮肤图鉴也显示 29/30，位于另一个 UI 面板的内存区域），
+    // 因此优先取与「突破进度/突破记录/防守记录/攻破记录」同一内存区域（同一面板）的那条。
+    static const QRegularExpression ticketRe(
+        QStringLiteral("(?:^|[^0-9])([0-9]{1,3})\\s*/\\s*([0-9]{1,3})(?![0-9])"));
+    auto findTickets = [&reader](int& out) -> bool {
+        QVector<UiTextReader::Item> items;
+        if (!reader.readAll(items)) return false;
+
+        QSet<uint64_t> panelRegions;
+        for (const UiTextReader::Item& item : items)
+        {
+            if (item.text.contains(QStringLiteral("突破进度"))
+                || item.text.contains(QStringLiteral("突破记录"))
+                || item.text.contains(QStringLiteral("防守记录"))
+                || item.text.contains(QStringLiteral("攻破记录")))
+            {
+                panelRegions.insert(item.regionBase);
+            }
+        }
+
+        int fallback = -1;
+        QString fallbackRaw;
+        for (const UiTextReader::Item& item : items)
+        {
+            const QRegularExpressionMatch match = ticketRe.match(item.text);
+            if (!match.hasMatch()) continue;
+
+            const int current = match.captured(1).toInt();
+            const int maxValue = match.captured(2).toInt();
+            if (maxValue != kTicketMax) continue;
+            if (current < 0 || current > maxValue) continue;
+
+            if (panelRegions.contains(item.regionBase))
+            {
+                Logger::log(QString("门票内存读取: %1").arg(item.text));
+                out = current;
+                return true;
+            }
+            if (fallback < 0)
+            {
+                fallback = current;
+                fallbackRaw = item.text;
+            }
+        }
+
+        if (fallback >= 0)
+        {
+            // 没找到面板标记文本时退回第一个分母为 30 的分数
+            Logger::log(QString("门票内存读取(未匹配面板标记，取首个): %1").arg(fallbackRaw));
+            out = fallback;
+            return true;
+        }
+        return false;
+    };
+
+    int tickets = -1;
+    if (findTickets(tickets)) return tickets;
+
+    // 记录缓存可能还停留在上一个界面：强制重扫一次再找
+    if (reader.refresh() && findTickets(tickets)) return tickets;
+
+    Logger::log(QStringLiteral("门票内存读取失败：未找到 x/%1 文本").arg(kTicketMax));
+    return -1;
+}
+
 } // namespace
 
 int getNumberOfTickets()
 {
     ScriptActions& actions = ScriptActions::instance();
     QJsonArray ticketsData = actions.ocrRecognizes(QRectF(88.8, 0.0, 11.2, 8.9), ocr::Enhance::Upscale);
+
+    // OCR 解析：空结果 / 数字解析失败都记为 -1
+    int ocrTickets = -1;
     if (ticketsData.isEmpty())
     {
         qWarning() << "门票检测异常：" << ticketsData;
         Logger::log(QString("门票检测异常"));
-        return 0;
     }
-    //正常来说只会有一个文字。at() 是 const 版本，越界返回 Undefined 而非触发
-    // Q_ASSERT_X 直接 abort（已通过上面的 isEmpty() 校验，这里双重保险）
-    const QJsonObject item = ticketsData.at(0).toObject();
-    const QString text = item["text"].toString();
-    const QString tickets = text.split("/").value(0);
-    return tickets.toInt();
+    else
+    {
+        //正常来说只会有一个文字。at() 是 const 版本，越界返回 Undefined 而非触发
+        // Q_ASSERT_X 直接 abort（已通过上面的 isEmpty() 校验，这里双重保险）
+        const QJsonObject item = ticketsData.at(0).toObject();
+        const QString text = item["text"].toString();
+        const QString tickets = text.split("/").value(0);
+        bool ok = false;
+        const int parsed = tickets.toInt(&ok);
+        if (ok)
+        {
+            ocrTickets = parsed;
+        }
+        else
+        {
+            Logger::log(QString("门票OCR解析失败，原始文本=[%1]").arg(text));
+        }
+    }
+
+    // OCR 读到正数直接返回；OCR 失败或读到 0 时，用内存里的「x/30」文本再验证一遍
+    if (ocrTickets > 0)
+    {
+        return ocrTickets;
+    }
+
+    const int memoryTickets = getNumberOfTicketsFromMemory();
+    if (memoryTickets >= 0)
+    {
+        Logger::log(QString("门票数量以内存读取为准: %1（OCR=%2）")
+                    .arg(memoryTickets)
+                    .arg(ocrTickets < 0 ? QStringLiteral("失败") : QString::number(ocrTickets)));
+        return memoryTickets;
+    }
+
+    Logger::log(QStringLiteral("门票内存读取也失败，按 OCR 结果处理"));
+    return ocrTickets < 0 ? 0 : ocrTickets;
 }
 
 bool executeBorderBreakthrough()

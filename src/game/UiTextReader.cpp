@@ -232,6 +232,7 @@ bool UiTextReader::readAll(QVector<Item>& out)
     for (const auto& rec : records_) {
         Item item;
         if (readItem(rec.first + rec.second, item)) {
+            item.regionBase = rec.first;
             ++alive;
             out.push_back(item);
         }
@@ -244,7 +245,10 @@ bool UiTextReader::readAll(QVector<Item>& out)
             out.clear();
             for (const auto& rec : records_) {
                 Item item;
-                if (readItem(rec.first + rec.second, item)) out.push_back(item);
+                if (readItem(rec.first + rec.second, item)) {
+                    item.regionBase = rec.first;
+                    out.push_back(item);
+                }
             }
         }
     }
