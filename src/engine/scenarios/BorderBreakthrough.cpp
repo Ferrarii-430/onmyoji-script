@@ -290,6 +290,7 @@ bool executeBorderBreakthrough()
 
     // 识别当前界面状态
     std::vector<Detection> detections = actions.yoloRecognizes(0.5);
+
     if (detections.empty()) {
         Logger::log(QString("识别失败，无法继续执行"));
         return false;

@@ -463,7 +463,7 @@ namespace scenarios
                 return false;
             }
         }
-        Logger::log(QString("狭间暗【战斗开始】"));
+        Logger::log(QString("狭间暗域【战斗开始】"));
 
         if (actions.ocrRecognizesAndClick("战报", 0.55, true, QRectF(86.0, 32.9, 14.0, 45.6), ocr::Enhance::Upscale).
                     isEmpty())
@@ -474,6 +474,104 @@ namespace scenarios
 
         waitRandomWithEventProcessing(1500, 200);
 
+        // 按配置选中的区域顺序（4 选 2）取对应 ROI 点击
+        const QStringList& allRegions = narrowDomainAllRegions();
+        const QVector<QRectF>& areaRects = getAreaRectF();
+        const int regionCount = qMin(narrowConfig.regions.size(), kNarrowDomainRegionPickCount);
+
+        //TODO 注意此处无法判断区域是否已经被清除
+        //先打第一个区域的首领
+        const QString& regionName = narrowConfig.regions.at(0);
+        const int regionIndex = allRegions.indexOf(regionName);
+        if (regionIndex < 0 || regionIndex >= areaRects.size())
+        {
+            Logger::log(QStringLiteral("狭间暗域区域【%1】未找到对应ROI").arg(regionName));
+            return false;
+        }
+        Logger::log(QStringLiteral("狭间暗域点击区域【%1】").arg(regionName));
+        if (actions.clickInRoi(areaRects.at(regionIndex), kRandomClick).isEmpty())
+        {
+            Logger::log(QStringLiteral("点击区域【%1】失败").arg(regionName));
+            return false;
+        }
+
+        waitRandomWithEventProcessing(1500,200);
+
+        //TODO 注意此处无法判断目标是否已经被击败
+        //TODO 再点击首领图标...
+
+
+        if (actions.yoloRecognizesAndClick(0.60, false, "common-btn-yellow_confirm").isEmpty())
+        {
+            Logger::log(QString("无法识别到【确定】按钮"));
+            return false;
+        }
+
+        bool hasItArrived = false;
+        for (int i = 1; i <= 50 && TaskRunner::instance().isRunning(); ++i)
+        {
+            Logger::log(QString("正在移动到首领位置...(%1/50)").arg(i));
+            waitWithEventProcessing(2000);
+            //TODO 判断是否有战斗按钮...
+            // if (actions.ocrContainsText())
+            // {
+            //      //TODO 有则点击进入...
+            // }
+        }
+        if (!hasItArrived)
+        {
+            Logger::log(QString("超时未抵达到首领位置，狭间暗域任务结束"));
+        }
+
+        //判断是否进入战斗
+        bool isEngageInBattle = false;
+        for (int i = 0; i < 8 && TaskRunner::instance().isRunning(); ++i)
+        {
+            //先等1秒
+            waitWithEventProcessing(1000);
+            if (actions.yoloContainsLabels(0.45, {"common-exit-battle"}, false))
+            {
+                Logger::log(QString("已进入战斗场景"));
+                isEngageInBattle = true;
+                break;
+            }
+        }
+        if (!isEngageInBattle)
+        {
+            Logger::log(QString("等待进入战斗场景超时"));
+            return false;
+        }
+
+        //等待分数达到阈值主动退出
+        // 档位数据单位万；tier 为 0 时取自定义数值，再除以战斗次数 2 与识别到的分数对比
+        const int leaderThreshold = narrowDomainResolvedWan(narrowConfig.leader, NarrowDomainRole::Leader) / 2;
+        bool isQualified = false;
+        for (int i = 0; i < 100 && TaskRunner::instance().isRunning(); ++i)
+        {
+            //先等1秒
+            waitWithEventProcessing(2000);
+            QJsonArray damageData = actions.ocrRecognizes(); //TODO 此处ocr识别不确定...
+            if (!damageData.isEmpty())
+            {
+                QJsonObject item = damageData[i].toObject();
+                int num = item["text"].toInt();
+                if (num > leaderThreshold)
+                {
+                    break;
+                }
+            }
+            Logger::log(QString("战斗中...(%1/100)").arg(i));
+            if (i == 99)
+            {
+                isQualified = true;
+            }
+        }
+        if (!isQualified)
+        {
+            Logger::log(QString("战斗超时，且分数未达标"));
+        }
+
+        //TODO 退出战斗...
 
         return false;
     }
