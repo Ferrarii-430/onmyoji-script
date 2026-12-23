@@ -182,6 +182,12 @@ bool executeArena()
             actionPosition = true;
             break;
         }
+
+        if (!actions.opencvRecognizesAndClick(screenshotPath + "battle-victory.png", 0.65, true, true).isEmpty())
+        {
+            Logger::log(QString("直接结算【胜利】"));
+            return true;
+        }
     }
     if (!actionPosition)
     {
