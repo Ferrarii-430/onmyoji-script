@@ -41,7 +41,7 @@ namespace scenarios
     thread_local int roundNum = 0; //当前回合数
     thread_local int ROUND_TOTAL = 20; //总回合数
     static thread_local bool isLock = false; //是否锁定，仅本文件内使用
-    thread_local ClickExclude commonExclude{0.2, 0.2, 0.2, 0.2};
+    constexpr ClickExclude commonExclude{0.2, 0.2, 0.2, 0.2};
 
     // 六道之门内部共享实例：本文件内所有处理方法统一复用
     static thread_local ScriptActions& actions = ScriptActions::instance();

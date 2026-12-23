@@ -46,6 +46,8 @@ constexpr int kBattleEnterPollCount = 40;
 //是否随机点击
 constexpr bool randomClick = true;
 
+constexpr ClickExclude commonExclude{0.2, 0.2, 0.2, 0.2};
+
 } // namespace
 
 bool executeArena()
@@ -63,8 +65,8 @@ bool executeArena()
     // const QString arenaType   = getSystemConfigValue(configId, "arenaType", QStringLiteral("个人斗技")).toString();
     // Logger::log(QString("斗技运行配置: ocrScore=%1, matchPollCount=%2, randomClick=%3, 类型=%4").arg(ocrScore).arg(matchPollCount).arg(randomClick).arg(arenaType));
 
-    const QString configId = currentItem.id;
-    const bool automaticStop    = getSystemConfigValue(configId, "automaticStop", true).toBool(true);
+    const QString configId= currentItem.id;
+    const bool automaticStop = getSystemConfigValue(configId, "automaticStop", true).toBool(true);
     Logger::log(QString("自动斗技运行配置: 刷满信誉值自动停止=%1").arg(automaticStop));
 
     //开始前的检测
@@ -78,6 +80,7 @@ bool executeArena()
 
     if (actions.ocrContainsText("点击空白处跳过", kOcrScore, QRectF(19.4, 67.6, 60.4, 32.4), ocr::Enhance::Upscale))
     {
+        waitWithEventProcessing(1000);
         if (actions.ocrRecognizesAndClick("点击空白处跳过", kOcrScore, randomClick, QRectF(19.4, 67.6, 60.4, 32.4), ocr::Enhance::Upscale).isEmpty())
         {
             return false;
@@ -86,19 +89,28 @@ bool executeArena()
 
     waitRandomWithEventProcessing(1500,200);
 
-    // 0. 判断斗技荣誉值是否已刷满
+    // 0. 判断斗技荣誉值是否已刷满（仅开启「刷满信誉值自动停止」时才读取荣誉值）
     // actions.ocrRecognizes(QRectF(80, 0, 100, 10));
-    bool fraction = getNumberOfFraction();
-    if (fraction && automaticStop)
+    if (automaticStop)
     {
-        Logger::log(QString("已刷满荣誉值，退出自动斗技任务"));
-        return false;
+        const bool fraction = getNumberOfFraction();
+        if (fraction)
+        {
+            Logger::log(QString("已刷满荣誉值，退出自动斗技任务"));
+            return false;
+        }
     }
 
     // 1. 点击「开始匹配」（部分界面按钮文案仅为「匹配」，两者都尝试）
-    QString matchClick = actions.ocrRecognizesAndClick("战", kOcrScore, false, QRectF(86.1, 75.7, 13.9, 17.5), ocr::Enhance::Upscale);
-    if (matchClick.isEmpty()) {
+    if (!actions.ocrContainsText("斗技", kOcrScore, QRectF(0.0, 0.0, 18.7, 11.5), ocr::Enhance::Upscale| ocr::Enhance::AutoInvert))
+    {
         Logger::log(QString("未找到匹配按钮，可能不在斗技界面，结束本次执行"));
+        return false;
+    }
+    waitRandomWithEventProcessing(600, 300);
+    if (actions.clickInRoi(QRectF(90.6, 79.3, 5.9, 11.5), true).isEmpty())
+    {
+        Logger::log(QString("点击【战】失败"));
         return false;
     }
 
@@ -111,7 +123,15 @@ bool executeArena()
         waitWithEventProcessing(kMatchPollInterval);
 
         // 优先用 YOLO 标签识别准备按钮（一次识别，多标签按优先级择一点击）；回退到 OCR 文字「自动」
-        if (!actions.clickFirstDetectionByLabels(QStringList{"battle-ready"}, kYoloScore).isEmpty()) {
+        // yolo经常无法识别此处的 battle-ready
+        // if (!actions.yoloRecognizesAndClick(0.45, randomClick, "battle-ready", commonExclude).isEmpty()) {
+        //     Logger::log(QString("点击【准备】"));
+        //     readied = true;
+        //     break;
+        // }
+        if (!actions.opencvRecognizesAndClick(screenshotPath + "battle-ready.png", 0.60, true, true).isEmpty())
+        {
+            Logger::log(QString("点击【准备】"));
             readied = true;
             break;
         }
@@ -120,6 +140,7 @@ bool executeArena()
 
         if (!actions.opencvRecognizesAndClick(screenshotPath + "arena-auto-battle.png", 0.65, true, true).isEmpty())
         {
+            Logger::log(QString("点击【自动上阵】"));
             readied = true;
             break;
         }
@@ -132,6 +153,8 @@ bool executeArena()
             Logger::log(QString("对手投降，直接结算【胜利】"));
             return true;
         }
+
+        Logger::log(QString("等待进入战斗...(%1/%2)").arg(i).arg(kMatchPollCount));
     }
     if (!readied) {
         Logger::log(QString(TaskRunner::instance().isRunning()
@@ -141,8 +164,6 @@ bool executeArena()
     }
 
     // 3. 进入战斗后确保开启「自动」,如果对面是手动上场，那就不管了，挂满30s会开自动的
-    // 计数按正序打印（1/40 … 40/40），和下面「等待战斗结束」的风格一致；
-    // 原来倒序循环 + i+1 打出来是 40/40、39/40…，看着像倒计时，实际只是循环方向
     bool actionPosition = false;
     for (int i = 1; i <= kBattleEnterPollCount && TaskRunner::instance().isRunning(); ++i)
     {
