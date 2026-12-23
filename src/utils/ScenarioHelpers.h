@@ -6,8 +6,11 @@
 #define SCENARIO_HELPERS_H
 
 #include <QJsonArray>
+#include <QString>
 #include <QStringList>
 #include <opencv2/core/types.hpp>
+
+#include "src/core/EventLoopUtils.h"
 
 namespace utils {
 
@@ -37,6 +40,39 @@ public:
 private:
     QStringList lastTexts_;
 };
+
+// 动作成功判定：返回 bool 的动作直接取返回值；返回 QString 的动作（各「识别+点击」方法）
+// 以非空字符串作为成功标识
+inline bool isActionSuccess(const bool result)
+{
+    return result;
+}
+
+inline bool isActionSuccess(const QString& result)
+{
+    return !result.isEmpty();
+}
+
+// 重试执行动作直到成功：最多尝试 maxAttempts 次，每次失败后等待 waitMs 毫秒（等待期间保持事件循环响应），
+// 任一次动作成功即返回 true，全部失败返回 false。
+// 用于「识别/点击失败就等待后重试」的模板，避免各场景重复写 for 循环 + 成功标记 + 超时判断。
+// 例：utils::retryUntilSuccess(5, 1000, [&] { return actions.ocrRecognizesAndClick(...); })
+template <typename Action>
+bool retryUntilSuccess(const int maxAttempts, const int waitMs, Action&& action)
+{
+    for (int attempt = 0; attempt < maxAttempts; ++attempt)
+    {
+        if (isActionSuccess(action()))
+        {
+            return true;
+        }
+        if (attempt + 1 < maxAttempts && waitMs > 0)
+        {
+            core::waitWithEventProcessing(waitMs);
+        }
+    }
+    return false;
+}
 
 } // namespace utils
 
