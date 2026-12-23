@@ -173,6 +173,7 @@ bool executeArena()
         {
             Logger::log(QString("已进入斗技战斗"));
             waitWithEventProcessing(5000);
+            //TODO 此处可以优化
             if (!actions.ocrRecognizesAndClick("手动", 0.55, randomClick, QRectF(0.0, 76.4, 18.7, 23.6), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())
             {
                 //有手动就点一下 没有不用管，反正时间到了会自动
