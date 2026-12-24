@@ -952,8 +952,8 @@ void sessionwidget::showSystemConfigForm(const QString &configId)
                         [=](double v) { saveSystemConfigOverride(configId, key, v); });
                 fieldLayout->addWidget(spin);
             }
-        } else if (control == "switch") {
-            // 开关：QCheckBox
+        } else if (control == "switch" || control == "check") {
+            // 开关/勾选：QCheckBox（check 与 switch 表现一致，保留两种写法便于配置语义区分）
             auto *check = new QCheckBox(fieldWidget);
             check->setChecked(currentValue.toBool());
             connect(check, &QCheckBox::toggled, this,

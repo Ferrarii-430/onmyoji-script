@@ -142,6 +142,8 @@ add_executable(qtTest WIN32
         src/engine/scenarios/SuperGhostKingCoop.h
         src/engine/scenarios/GhostWalkScan.cpp
         src/engine/scenarios/GhostWalkScan.h
+        src/engine/scenarios/Kun28.cpp
+        src/engine/scenarios/Kun28.h
         src/game/capture/Dx11EntityScanner.cpp
         src/game/capture/Dx11EntityScanner.h
         src/utils/ScenarioHelpers.cpp

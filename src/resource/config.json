@@ -798,6 +798,7 @@
                 "type": "SYSTEM_GHOSTWALK_SCAN"
             }
         ],
+
         "systemConfig": [
             {
                 "key": "priorityNames",
@@ -874,6 +875,38 @@
                 "max": 1200,
                 "step": 20,
                 "tip": "砸豆出手到命中有延迟，点击需落在式神前方（左侧）。式神约 8 秒走完全屏，数值越大点得越靠左；点空了就往小调，默认 260ms。"
+            }
+        ]
+    },
+    {
+        "id": "342BCA55-1915-48FC-A66C-81D23DCA1ABF",
+        "name": "系统方案-困28",
+        "visible": true,
+        "type": "system",
+        "tip": "自动循环刷探索困难28章，需在探索界面启动。",
+        "systemConfig": [
+            {
+                "key": "autoBreakthroughOnFullTickets",
+                "label": "满门票自动突破",
+                "control": "check",
+                "value": true,
+                "tip": "突破券满时自动执行结界突破，避免突破券溢出浪费。"
+            }
+        ],
+        "steps": [
+            {
+                "identifyErrorHandle": "next",
+                "imagePath": null,
+                "jumpStepsId": null,
+                "ocrText": null,
+                "offsetTime": null,
+                "randomClick": true,
+                "randomWait": null,
+                "score": 0.55,
+                "stepsId": "0397BD5A-9F0B-423A-BBBA-FECBF4363311",
+                "taskName": "困28",
+                "time": null,
+                "type": "SYSTEM_KUN_28"
             }
         ]
     }

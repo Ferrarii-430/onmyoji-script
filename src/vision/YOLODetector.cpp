@@ -1,6 +1,76 @@
 #include "src/vision/YOLODetector.h"
 
+#include <algorithm>
+#include <cmath>
 #include <numeric>
+#include <sstream>
+
+#include "src/vision/ClassNameCache.h"
+
+namespace {
+
+constexpr int kInputWidth = 640;
+constexpr int kInputHeight = 640;
+constexpr int kNumAnchors = 25200;
+
+std::string shapeToString(const std::vector<int64_t>& shape) {
+    std::ostringstream oss;
+    oss << "[";
+    for (size_t i = 0; i < shape.size(); ++i) {
+        if (i > 0) oss << ",";
+        oss << shape[i];
+    }
+    oss << "]";
+    return oss.str();
+}
+
+// NMS 内部保留浮点框，避免提前取整造成 IoU 精度损失
+struct RawDetection {
+    cv::Rect2f bbox;
+    float confidence;
+    int class_id;
+};
+
+float boxIou(const cv::Rect2f& a, const cv::Rect2f& b) {
+    const float x1 = std::max(a.x, b.x);
+    const float y1 = std::max(a.y, b.y);
+    const float x2 = std::min(a.x + a.width, b.x + b.width);
+    const float y2 = std::min(a.y + a.height, b.y + b.height);
+    const float inter = std::max(0.0f, x2 - x1) * std::max(0.0f, y2 - y1);
+    const float uni = a.width * a.height + b.width * b.height - inter;
+    return uni > 0.0f ? inter / uni : 0.0f;
+}
+
+// 与 YOLOv5 默认 non_max_suppression 一致：按类别分别做 NMS，置信度相同时保持原始顺序
+std::vector<RawDetection> nmsClassAware(const std::vector<RawDetection>& detections, float iou_threshold) {
+    std::vector<size_t> indices(detections.size());
+    std::iota(indices.begin(), indices.end(), 0);
+    std::stable_sort(indices.begin(), indices.end(), [&](size_t i, size_t j) {
+        if (detections[i].confidence != detections[j].confidence) {
+            return detections[i].confidence > detections[j].confidence;
+        }
+        return i < j;
+    });
+
+    std::vector<bool> suppressed(detections.size(), false);
+    std::vector<RawDetection> result;
+    for (size_t i = 0; i < indices.size(); ++i) {
+        const size_t idx1 = indices[i];
+        if (suppressed[idx1]) continue;
+        result.push_back(detections[idx1]);
+
+        for (size_t j = i + 1; j < indices.size(); ++j) {
+            const size_t idx2 = indices[j];
+            if (suppressed[idx2] || detections[idx1].class_id != detections[idx2].class_id) continue;
+            if (boxIou(detections[idx1].bbox, detections[idx2].bbox) > iou_threshold) {
+                suppressed[idx2] = true;
+            }
+        }
+    }
+    return result;
+}
+
+} // namespace
 
 bool YOLODetector::initialize(const std::wstring& model_path) {
     if (is_initialized) {
@@ -24,12 +94,52 @@ bool YOLODetector::initialize(const std::wstring& model_path) {
         auto input_type_info = session->GetInputTypeInfo(0);
         auto input_tensor_info = input_type_info.GetTensorTypeAndShapeInfo();
         input_shape = input_tensor_info.GetShape();
+        const auto input_element_type = input_tensor_info.GetElementType();
 
         auto output_name_ptr = session->GetOutputNameAllocated(0, allocator);
         output_name = output_name_ptr.get();
         auto output_type_info = session->GetOutputTypeInfo(0);
         auto output_tensor_info = output_type_info.GetTensorTypeAndShapeInfo();
         output_shape = output_tensor_info.GetShape();
+        const auto output_element_type = output_tensor_info.GetElementType();
+
+        // 模型接口校验：detect() 的预处理与输出解析依赖这些固定规格，
+        // 不匹配时直接拒绝加载，避免运行期静默返回空检测结果
+        const std::vector<int64_t> expected_input_shape = {1, 3, kInputHeight, kInputWidth};
+        if (input_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+            input_shape != expected_input_shape) {
+            std::cerr << "YOLO 模型输入规格不匹配: name=" << input_name
+                      << " dtype=" << static_cast<int>(input_element_type)
+                      << " shape=" << shapeToString(input_shape)
+                      << "，期望 float32 [1,3,640,640]" << std::endl;
+            return false;
+        }
+
+        const bool output_shape_supported =
+            output_element_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT &&
+            output_shape.size() == 3 &&
+            output_shape[0] == 1 &&
+            output_shape[1] == kNumAnchors &&
+            output_shape[2] > 5;
+        if (!output_shape_supported) {
+            std::cerr << "YOLO 模型输出规格不匹配: name=" << output_name
+                      << " dtype=" << static_cast<int>(output_element_type)
+                      << " shape=" << shapeToString(output_shape)
+                      << "，期望 float32 [1,25200,5+类别数]" << std::endl;
+            return false;
+        }
+
+        const int num_classes = static_cast<int>(output_shape[2] - 5);
+        const int class_count = ClassNameCache::getClassCount();
+        if (class_count > 0 && class_count != num_classes) {
+            std::cerr << "YOLO 模型类别数(" << num_classes << ")与 classes.txt("
+                      << class_count << ")不一致" << std::endl;
+            return false;
+        }
+
+        std::cout << "YOLO 模型接口: 输入 " << input_name << " " << shapeToString(input_shape)
+                  << "，输出 " << output_name << " " << shapeToString(output_shape)
+                  << "，类别数=" << num_classes << std::endl;
 
         is_initialized = true;
         return true;
@@ -59,31 +169,39 @@ std::vector<Detection> YOLODetector::detect(const cv::Mat& image, double confide
             std::cout << "Input image is empty!" << std::endl;
             return final_detections;
         }
+        if (image.type() != CV_8UC3) {
+            std::cerr << "YOLODetector expects CV_8UC3 BGR image, got type=" << image.type() << std::endl;
+            return final_detections;
+        }
 
         // 图像预处理参数
-        const int input_width = 640;
-        const int input_height = 640;
+        const int input_width = kInputWidth;
+        const int input_height = kInputHeight;
 
-        cv::Mat original_image = image.clone();
-        cv::Mat resized_image, float_image;
+        cv::Mat resized_image, rgb_image, float_image;
 
-        // 保持宽高比的Resize
-        float scale = std::min(static_cast<float>(input_width) / image.cols,
-                              static_cast<float>(input_height) / image.rows);
-        int new_width = static_cast<int>(image.cols * scale);
-        int new_height = static_cast<int>(image.rows * scale);
+        // 保持宽高比的 letterbox，与 YOLOv5 训练预处理保持一致：
+        // 缩放尺寸四舍五入，填充色为灰 114，两侧按 round(d - 0.1) / round(d + 0.1) 分配
+        const double scale = std::min(static_cast<double>(input_width) / image.cols,
+                                      static_cast<double>(input_height) / image.rows);
+        const int new_width = static_cast<int>(std::lround(image.cols * scale));
+        const int new_height = static_cast<int>(std::lround(image.rows * scale));
         cv::resize(image, resized_image, cv::Size(new_width, new_height));
 
-        // 填充图像
-        cv::Mat padded_image = cv::Mat::zeros(input_height, input_width, CV_8UC3);
-        cv::Scalar padding_color(114, 114, 114);
-        int dx = (input_width - new_width) / 2;
-        int dy = (input_height - new_height) / 2;
-        resized_image.copyTo(padded_image(cv::Rect(dx, dy, new_width, new_height)));
+        const double dw = (input_width - new_width) / 2.0;
+        const double dh = (input_height - new_height) / 2.0;
+        const int left = static_cast<int>(std::lround(dw - 0.1));
+        const int top = static_cast<int>(std::lround(dh - 0.1));
+        const int right = input_width - new_width - left;
+        const int bottom = input_height - new_height - top;
 
-        // 归一化并转换通道
-        padded_image.convertTo(float_image, CV_32F, 1.0 / 255.0);
-        cv::cvtColor(float_image, float_image, cv::COLOR_BGR2RGB);
+        cv::Mat padded_image;
+        cv::copyMakeBorder(resized_image, padded_image, top, bottom, left, right,
+                           cv::BORDER_CONSTANT, cv::Scalar(114, 114, 114));
+
+        // 8 位阶段先完成 BGR->RGB，再统一归一化到 float，避免在 32F 图上原地换通道
+        cv::cvtColor(padded_image, rgb_image, cv::COLOR_BGR2RGB);
+        rgb_image.convertTo(float_image, CV_32F, 1.0 / 255.0);
 
         // HWC -> CHW
         std::vector<float> input_tensor_values(input_width * input_height * 3);
@@ -125,8 +243,8 @@ std::vector<Detection> YOLODetector::detect(const cv::Mat& image, double confide
         auto output_shape_info = output_tensors[0].GetTensorTypeAndShapeInfo();
         auto output_shape_vec = output_shape_info.GetShape();
 
-        std::vector<Detection> raw_detections;
-        if (output_shape_vec.size() == 3 && output_shape_vec[1] == 25200) {
+        std::vector<RawDetection> raw_detections;
+        if (output_shape_vec.size() == 3 && output_shape_vec[1] == kNumAnchors) {
             int num_detections = output_shape_vec[1];
             int num_features = output_shape_vec[2];
             int num_classes = num_features - 5;
@@ -145,23 +263,18 @@ std::vector<Detection> YOLODetector::detect(const cv::Mat& image, double confide
                         float width = detection[2];
                         float height = detection[3];
 
-                        float x1 = (center_x - width / 2 - dx) / scale;
-                        float y1 = (center_y - height / 2 - dy) / scale;
-                        float x2 = (center_x + width / 2 - dx) / scale;
-                        float y2 = (center_y + height / 2 - dy) / scale;
+                        float x1 = static_cast<float>((center_x - width / 2 - left) / scale);
+                        float y1 = static_cast<float>((center_y - height / 2 - top) / scale);
+                        float x2 = static_cast<float>((center_x + width / 2 - left) / scale);
+                        float y2 = static_cast<float>((center_y + height / 2 - top) / scale);
 
                         x1 = std::max(0.0f, std::min(x1, static_cast<float>(image.cols)));
                         y1 = std::max(0.0f, std::min(y1, static_cast<float>(image.rows)));
                         x2 = std::max(0.0f, std::min(x2, static_cast<float>(image.cols)));
                         y2 = std::max(0.0f, std::min(y2, static_cast<float>(image.rows)));
 
-                        Detection det;
-                        det.bbox = cv::Rect(
-                            static_cast<int>(x1),
-                            static_cast<int>(y1),
-                            static_cast<int>(x2 - x1),
-                            static_cast<int>(y2 - y1)
-                        );
+                        RawDetection det;
+                        det.bbox = cv::Rect2f(x1, y1, x2 - x1, y2 - y1);
                         det.confidence = total_confidence;
                         det.class_id = class_id;
                         raw_detections.push_back(det);
@@ -170,8 +283,22 @@ std::vector<Detection> YOLODetector::detect(const cv::Mat& image, double confide
             }
         }
 
-        // 应用非极大值抑制
-        final_detections = nonMaximumSuppression(raw_detections, nms_threshold);
+        // 应用非极大值抑制，NMS 后再转换回整型像素坐标
+        const std::vector<RawDetection> kept =
+            nmsClassAware(raw_detections, static_cast<float>(nms_threshold));
+        final_detections.reserve(kept.size());
+        for (const auto& raw : kept) {
+            Detection det;
+            det.bbox = cv::Rect(
+                static_cast<int>(raw.bbox.x),
+                static_cast<int>(raw.bbox.y),
+                static_cast<int>(raw.bbox.width),
+                static_cast<int>(raw.bbox.height)
+            );
+            det.confidence = raw.confidence;
+            det.class_id = raw.class_id;
+            final_detections.push_back(det);
+        }
 
     } catch (const Ort::Exception& e) {
         std::cerr << "ONNX Runtime error in detect: " << e.what() << std::endl;
@@ -187,32 +314,41 @@ std::vector<Detection> YOLODetector::nonMaximumSuppression(const std::vector<Det
     std::vector<Detection> result;
     std::vector<bool> suppressed(detections.size(), false);
 
-    // 按置信度降序排序
+    // 按置信度降序排序，相等时保持原始顺序
     std::vector<size_t> indices(detections.size());
     std::iota(indices.begin(), indices.end(), 0);
-    std::sort(indices.begin(), indices.end(), [&](size_t i, size_t j) {
-        return detections[i].confidence > detections[j].confidence;
+    std::stable_sort(indices.begin(), indices.end(), [&](size_t i, size_t j) {
+        if (detections[i].confidence != detections[j].confidence) {
+            return detections[i].confidence > detections[j].confidence;
+        }
+        return i < j;
     });
 
     for (size_t i = 0; i < indices.size(); ++i) {
-        if (suppressed[indices[i]]) continue;
+        const size_t idx1 = indices[i];
+        if (suppressed[idx1]) continue;
 
-        result.push_back(detections[indices[i]]);
+        result.push_back(detections[idx1]);
 
         for (size_t j = i + 1; j < indices.size(); ++j) {
-            if (suppressed[indices[j]]) continue;
+            const size_t idx2 = indices[j];
+            if (suppressed[idx2]) continue;
 
-            const Detection& det1 = detections[indices[i]];
-            const Detection& det2 = detections[indices[j]];
+            const Detection& det1 = detections[idx1];
+            const Detection& det2 = detections[idx2];
+            // 与 YOLOv5 默认行为一致：不同类别之间不互相抑制
+            if (det1.class_id != det2.class_id) continue;
 
             // 计算IoU
             cv::Rect intersection = det1.bbox & det2.bbox;
-            float intersection_area = intersection.area();
-            float union_area = det1.bbox.area() + det2.bbox.area() - intersection_area;
+            float intersection_area = static_cast<float>(intersection.area());
+            float union_area = static_cast<float>(det1.bbox.area() + det2.bbox.area()) - intersection_area;
+            if (union_area <= 0.0f) continue;
+
             float iou = intersection_area / union_area;
 
             if (iou > iou_threshold) {
-                suppressed[indices[j]] = true;
+                suppressed[idx2] = true;
             }
         }
     }

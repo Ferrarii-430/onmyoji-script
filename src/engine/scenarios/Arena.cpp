@@ -191,7 +191,7 @@ bool executeArena()
     }
     if (!actionPosition)
     {
-        Logger::log(QString("超时未进入战斗状态，自动斗技任务结束"));
+        Logger::log(QString("超时未进入战斗状态，默认已进入战斗"));
     }
 
     // 4. 轮询等待战斗结束（胜利/失败结算界面），出现后点击结算继续
