@@ -438,8 +438,10 @@ namespace scenarios
             {
                 recognitionFailuresNum++;
                 //找不到则向右滑动
-                if (actions.swipeBetweenPoints(QPointF(86.4, 26.2), QPointF(27.9, 42.3),
-                                               SETTING_CONFIG.getMouseControlMode(), 500).isEmpty())
+                if (actions.swipeBetweenPoints(
+                        QRectF(78.9, 27.6, 10.0, 16.0),   // 起点 ROI：x/y/宽/高（百分比）
+                        QRectF(25.9, 37.6, 10.0, 16.0),   // 终点 ROI：x/y/宽/高（百分比）
+                        SETTING_CONFIG.getMouseControlMode(), 500).isEmpty())
                 {
                     Logger::log(QString("滑动失败"));
                     return false;

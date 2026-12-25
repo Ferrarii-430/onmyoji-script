@@ -80,7 +80,7 @@ bool executeArena()
 
     if (actions.ocrContainsText("点击空白处跳过", kOcrScore, QRectF(19.4, 67.6, 60.4, 32.4), ocr::Enhance::Upscale))
     {
-        waitWithEventProcessing(1000);
+        waitWithEventProcessing(2000);
         if (actions.ocrRecognizesAndClick("点击空白处跳过", kOcrScore, randomClick, QRectF(19.4, 67.6, 60.4, 32.4), ocr::Enhance::Upscale).isEmpty())
         {
             return false;
@@ -119,6 +119,7 @@ bool executeArena()
     // 2. 等待匹配到对手后出现[准备]或者[自动]按钮并点击
     // 循环条件检查任务状态：点「停止」后立即中断等待，而非傻等满全部轮询
     bool readied = false;
+    bool isFlipTheCard = false;
     for (int i = 0; i < kMatchPollCount && TaskRunner::instance().isRunning(); ++i) {
         waitWithEventProcessing(kMatchPollInterval);
 
@@ -129,10 +130,11 @@ bool executeArena()
         //     readied = true;
         //     break;
         // }
-        if (!actions.opencvRecognizesAndClick(screenshotPath + "battle-ready.png", 0.60, true, true).isEmpty())
+        if (!actions.opencvRecognizesAndClick(screenshotPath + "battle-ready.png", 0.65, true, true).isEmpty())
         {
             Logger::log(QString("点击【准备】"));
             readied = true;
+            isFlipTheCard = false;
             break;
         }
 
@@ -142,6 +144,7 @@ bool executeArena()
         {
             Logger::log(QString("点击【自动上阵】"));
             readied = true;
+            isFlipTheCard = true;
             break;
         }
 
@@ -163,6 +166,11 @@ bool executeArena()
         return false;
     }
 
+    if (isFlipTheCard)
+    {
+        //此时对手可能还在翻牌，但是我方开启了自动，会导致后续的自动无法快速开启，虽然没影响
+    }
+
     // 3. 进入战斗后确保开启「自动」,如果对面是手动上场，那就不管了，挂满30s会开自动的
     bool actionPosition = false;
     for (int i = 1; i <= kBattleEnterPollCount && TaskRunner::instance().isRunning(); ++i)
@@ -173,7 +181,6 @@ bool executeArena()
         {
             Logger::log(QString("已进入斗技战斗"));
             waitWithEventProcessing(5000);
-            //TODO 此处可以优化
             if (!actions.ocrRecognizesAndClick("手动", 0.55, randomClick, QRectF(0.0, 76.4, 18.7, 23.6), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())
             {
                 //有手动就点一下 没有不用管，反正时间到了会自动
