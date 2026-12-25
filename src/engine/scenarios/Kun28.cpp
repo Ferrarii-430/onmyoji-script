@@ -44,7 +44,7 @@ namespace scenarios
 
         constexpr ClickExclude commonExclude{0.2, 0.2, 0.2, 0.2};
 
-        static thread_local int currentBreakthroughTicket = -1;
+        thread_local int currentBreakthroughTicket = -1;
 
         // 跨轮次状态：仅在单次任务运行的多次循环内保持，需要时在此追加，
         // 并同步在 resetKun28Status 中重置
@@ -89,7 +89,8 @@ namespace scenarios
             return -1;
         }
 
-        auto findTicket = [&reader](int& out) -> bool {
+        auto findTicket = [&reader](int& out) -> bool
+        {
             QVector<UiTextReader::Item> items;
             if (!reader.readAll(items)) return false;
 
@@ -146,6 +147,132 @@ namespace scenarios
         return -1;
     }
 
+    // 等待战斗胜利、结算并领取探索奖励。
+    // 开启满门票自动突破时，会在奖励页顺带读取突破挑战券数量。
+    // 返回 false 表示等待超时或关键步骤失败，任务应终止。
+    bool waitBattleResultAndClaimReward(const bool autoBreakthroughOnFullTickets)
+    {
+        //等待战斗结束
+        if (!utils::retryUntilSuccess(15, 1000, [&]
+        {
+            return actions.opencvContains(screenshotPath + "battle-victory.png", 0.65, true);
+        }))
+        {
+            Logger::log(QString("等待战斗结束超时 或 战斗失败"));
+            return false;
+        }
+        Logger::log(QString("探索战斗胜利"));
+        waitWithEventProcessing(700);
+        if (actions.opencvRecognizesAndClick(screenshotPath + "battle-victory.png", 0.65, true, true).isEmpty())
+        {
+            Logger::log(QString("探索结算失败!"));
+        }
+
+        bool rewardClaimed = false;
+        // 循环条件检查任务状态：点「停止」后立即中断等待
+        for (int j = 0; j < 15 && TaskRunner::instance().isRunning(); ++j)
+        {
+            Logger::log(QString("等待领取探索奖励...(%1/%2)").arg(j + 1).arg(15));
+
+            if (actions.ocrContainsText("点击屏幕继续", 0.70, QRectF(36.3, 89.0, 27.5, 11.0), ocr::Enhance::Upscale))
+            {
+                waitRandomWithEventProcessing(1500, 200);
+
+                //更新突破门票数量
+                if (autoBreakthroughOnFullTickets && actions.opencvContains(
+                    screenshotPath + "breakthrough-ticket.png", 0.65, false))
+                {
+                    waitWithEventProcessing(500);
+                    if (actions.opencvRecognizesAndClick(screenshotPath + "breakthrough-ticket.png", 0.65, true,
+                                                         true).isEmpty())
+                    {
+                        Logger::log(QString("突破门票获取失败!"));
+                        return false;
+                    }
+                    waitRandomWithEventProcessing(1000, 200);
+
+                    // 获取突破挑战券数量：OCR 优先，失败时回退内存读取，均失败为 -1
+                    currentBreakthroughTicket = getBreakthroughTicket();
+
+                    waitRandomWithEventProcessing(1000, 200);
+
+                    //取消点击
+                    if (actions.clickInRoi(QRectF(37.0, 86.7, 61.3, 13.3), true).isEmpty())
+                    {
+                        Logger::log(QString("取消点击【结界挑战券】失败"));
+                        return false;
+                    }
+                }
+
+                waitRandomWithEventProcessing(2500, 200);
+
+                //随机点击退出页面
+                QString savePathReceiveRewards;
+
+                // 随机生成 0 或 1
+                if (QRandomGenerator::global()->bounded(2) == 0)
+                {
+                    savePathReceiveRewards = actions.clickInRoi(QRectF(5.9, 19.0, 11.1, 62.3), true);
+                }
+                else
+                {
+                    savePathReceiveRewards = actions.clickInRoi(QRectF(86.3, 19.6, 11.1, 62.3), true);
+                }
+
+                //点击奖励页面
+                if (!savePathReceiveRewards.isEmpty())
+                {
+                    Logger::log(QString("退出【奖励页面】成功"));
+                    rewardClaimed = true;
+                    break;
+                }
+                else
+                {
+                    //这里不需要重试
+                    Logger::log(QString("退出【奖励页面】失败"));
+                }
+            }
+            waitWithEventProcessing(1000);
+        }
+        if (!rewardClaimed)
+        {
+            Logger::log(QString("等待探索完成超时"));
+            return false;
+        }
+        return true;
+    }
+
+    enum class ChapterClickResult
+    {
+        Clicked,
+        NotFound,
+        SwipeFailed,
+    };
+
+    // 在探索章节列表中查找并点击目标章节，未找到时向下滑动列表继续查找。
+    ChapterClickResult clickChapterInList(const QString& chapter)
+    {
+        for (int l = 0; l < 10; ++l)
+        {
+            if (!actions.ocrRecognizesAndClick(chapter, 0.55, true, QRectF(79.6, 21.5, 20.4, 58.9),
+                                               ocr::Enhance::Upscale).isEmpty())
+            {
+                waitWithEventProcessing(3000);
+                return ChapterClickResult::Clicked;
+            }
+            //向下滑动
+            if (actions.swipeBetweenPoints(QPointF(91.0, 67.1), QPointF(93.2, 10.1),
+                                           SETTING_CONFIG.getMouseControlMode(), 500).isEmpty())
+            {
+                Logger::log(QString("滑动失败"));
+                return ChapterClickResult::SwipeFailed;
+            }
+            waitRandomWithEventProcessing(2500, 200);
+        }
+        Logger::log(QString("点击【%1】失败").arg(chapter));
+        return ChapterClickResult::NotFound;
+    }
+
     bool executeKun28()
     {
         Logger::log(QStringLiteral("开始执行困28"));
@@ -154,17 +281,29 @@ namespace scenarios
         const QString configId = currentItem.id;
         const bool autoBreakthroughOnFullTickets =
             getSystemConfigValue(configId, "autoBreakthroughOnFullTickets", true).toBool(true);
-        Logger::log(QStringLiteral("困28运行配置: 满门票自动突破=%1").arg(autoBreakthroughOnFullTickets));
+        QString chapter = getSystemConfigValue(configId, "chapter", QStringLiteral("第二十八章")).toString().trimmed();
+        if (chapter.isEmpty())
+        {
+            chapter = QStringLiteral("第二十八章");
+        }
+        Logger::log(QStringLiteral("自动探索运行配置: 章节=%1 满门票自动突破=%2")
+                        .arg(chapter)
+                        .arg(autoBreakthroughOnFullTickets));
 
-        // TODO 困28 主流程待实现：
-        //   1. 识别当前界面，进入探索困难28章并选择章节 ...
-        //   2. 点击挑战 / 准备，等待战斗结束并领取结算奖励 ...
-        //   3. autoBreakthroughOnFullTickets 为 true 且突破券已满时，
-        //      先执行结界突破（可复用 scenarios::executeBorderBreakthrough()）再回来继续刷 ...
         waitRandomWithEventProcessing(1000, 200);
 
+        if (actions.ocrContainsText("主线", 0.55, QRectF(36.3, 89.0, 27.5, 11.0), ocr::Enhance::Upscale))
+        {
+            if (clickChapterInList(chapter) == ChapterClickResult::SwipeFailed)
+            {
+                return false;
+            }
+            waitRandomWithEventProcessing(3000, 300);
+        }
+
         //点击探索
-        if (!actions.opencvRecognizesAndClick(screenshotPath + "explore.png", 0.65, false, false, commonExclude).isEmpty())
+        if (!actions.opencvRecognizesAndClick(screenshotPath + "explore.png", 0.65, true, false, commonExclude).
+                     isEmpty())
         {
             Logger::log(QString("点击【探索】"));
             waitRandomWithEventProcessing(3000, 300);
@@ -189,27 +328,28 @@ namespace scenarios
                     Logger::log(QString("点击【返回】失败"));
                     return false;
                 }
-                waitRandomWithEventProcessing(1500,200);
+                waitRandomWithEventProcessing(1500, 200);
                 if (actions.yoloRecognizesAndClick(0.60, true, "common-btn-yellow_confirm", commonExclude).isEmpty())
                 {
                     Logger::log(QString("点击【确认】失败"));
                     return false;
                 }
                 //再次返回
-                waitRandomWithEventProcessing(1500,200);
-                if (actions.yoloRecognizesAndClick(0.60, true, "common-btn-yellow_confirm").isEmpty())
+                waitRandomWithEventProcessing(1500, 200);
+                if (actions.yoloRecognizesAndClick(0.60, true, "common-exit-yellow").isEmpty())
                 {
-                    Logger::log(QString("点击【确认】失败"));
+                    Logger::log(QString("点击【返回】失败"));
                     return false;
                 }
-                waitRandomWithEventProcessing(1500,200);
+                waitRandomWithEventProcessing(1500, 200);
                 //点击结界突破
-                if (actions.ocrRecognizesAndClick("结界突破", 0.55, true, QRectF(0.0, 0, 100, 100), ocr::Enhance::Upscale).isEmpty())
+                if (actions.ocrRecognizesAndClick("结界突破", 0.55, true, QRectF(0.0, 0, 100, 100), ocr::Enhance::Upscale).
+                            isEmpty())
                 {
                     Logger::log(QString("点击【结界突破】失败"));
                     return false;
                 }
-                waitRandomWithEventProcessing(2000,200);
+                waitRandomWithEventProcessing(2000, 200);
                 //执行结界突破
                 for (int k = 0; k < 3; ++k)
                 {
@@ -225,59 +365,44 @@ namespace scenarios
                 //完成清票后 返回困28
                 //直接按esc退出
                 GameWindow::instance().postKey(VK_ESCAPE);
-                waitRandomWithEventProcessing(1500,200);
+                waitRandomWithEventProcessing(1500, 200);
 
                 //点击主线
-                if (actions.ocrRecognizesAndClick("主线", 0.55, true, QRectF(79.6, 21.5, 20.4, 58.9), ocr::Enhance::Upscale).isEmpty())
+                if (actions.ocrRecognizesAndClick("主线", 0.55, true, QRectF(79.6, 21.5, 20.4, 58.9),
+                                                  ocr::Enhance::Upscale).isEmpty())
                 {
                     Logger::log(QString("点击【主线】失败"));
                     return false;
                 }
 
-                waitRandomWithEventProcessing(1500,200);
+                waitRandomWithEventProcessing(1500, 200);
 
-                bool isDetected = false;
-                for (int l = 0; l < 10; ++l)
+                if (clickChapterInList(chapter) == ChapterClickResult::SwipeFailed)
                 {
-                    if (!actions.ocrRecognizesAndClick("第二十八章", 0.55, true, QRectF(79.6, 21.5, 20.4, 58.9), ocr::Enhance::Upscale).isEmpty())
-                    {
-                        waitWithEventProcessing(3000);
-                        isDetected = true;
-                        break;
-                    }
-                    //向下滑动
-                    if (actions.swipeBetweenPoints(QPointF(91.0, 67.1), QPointF(93.2, 10.1),
-                                               SETTING_CONFIG.getMouseControlMode(), 500).isEmpty())
-                    {
-                        Logger::log(QString("滑动失败"));
-                        return false;
-                    }
-                    waitRandomWithEventProcessing(2500, 200);
-                }
-                if (!isDetected)
-                {
-                    Logger::log(QString("点击【第二十八章】失败"));
+                    return false;
                 }
 
-                waitRandomWithEventProcessing(1000,200);
+                waitRandomWithEventProcessing(1000, 200);
 
                 //点击困难
-                if (actions.ocrRecognizesAndClick("困难", 0.55, true, QRectF(4.8, 20.3, 26.3, 36.7), ocr::Enhance::Upscale).isEmpty())
+                if (actions.ocrRecognizesAndClick("困难", 0.55, true, QRectF(4.8, 20.3, 26.3, 36.7),
+                                                  ocr::Enhance::Upscale).isEmpty())
                 {
                     Logger::log(QString("点击【困难】失败"));
                     return false;
                 }
 
-                waitRandomWithEventProcessing(1500,200);
+                waitRandomWithEventProcessing(1500, 200);
 
                 //点击探索
-                if (actions.opencvRecognizesAndClick(screenshotPath + "explore.png", 0.65, false, false, commonExclude).isEmpty())
+                if (actions.opencvRecognizesAndClick(screenshotPath + "explore.png", 0.65, false, false, commonExclude).
+                            isEmpty())
                 {
                     Logger::log(QString("点击【探索】失败"));
                     return false;
                 }
 
-                waitRandomWithEventProcessing(1500,200);
+                waitRandomWithEventProcessing(1500, 200);
 
                 //此处已经进入探索界面，重置战斗的i循环，门票归零
                 i = 0;
@@ -286,94 +411,28 @@ namespace scenarios
             }
 
             //进入战斗
-            //FIXME 此处无法识别boss的UI explore-battle-boss.png
             if (!actions.opencvRecognizesAndClick(screenshotPath + "explore-battle.png", 0.65, true, false,
                                                   commonExclude).isEmpty())
             {
-                //等待战斗结束
-                if (!utils::retryUntilSuccess(15, 1000, [&]
+                //普通战斗
+                if (!waitBattleResultAndClaimReward(autoBreakthroughOnFullTickets))
                 {
-                    return actions.opencvContains(screenshotPath + "battle-victory.png", 0.65, true);
-                }))
-                {
-                    Logger::log(QString("等待战斗结束超时 或 战斗失败"));
                     return false;
                 }
-                Logger::log(QString("探索战斗胜利"));
+                recognitionFailuresNum = 0;
+            }
+            else if (!actions.opencvRecognizesAndClick(screenshotPath + "explore-battle-boss.png", 0.65, true, false,
+                                                       commonExclude).isEmpty())
+            {
+                Logger::log(QString("进入BOSS战斗"));
+                //boss战斗
+                if (!waitBattleResultAndClaimReward(autoBreakthroughOnFullTickets))
+                {
+                    return false;
+                }
                 waitWithEventProcessing(1000);
-                if (actions.opencvRecognizesAndClick(screenshotPath + "battle-victory.png", 0.65, true, true).isEmpty())
-                {
-                    Logger::log(QString("探索结算失败!"));
-                    return false;
-                }
-
-                bool isError = false;
-                // 循环条件检查任务状态：点「停止」后立即中断等待
-                for (int j = 0; j < 15 && TaskRunner::instance().isRunning(); ++j)
-                {
-                    Logger::log(QString("等待领取探索奖励...(%1/%2)").arg(j+1).arg(15));
-
-                    if (actions.ocrContainsText("点击屏幕继续", 0.70, QRectF(36.3, 89.0, 27.5, 11.0), ocr::Enhance::Upscale))
-                    {
-                        waitRandomWithEventProcessing(1500, 200);
-
-                        //更新突破门票数量
-                        if (autoBreakthroughOnFullTickets && actions.opencvContains(screenshotPath + "breakthrough-ticket.png", 0.65, false))
-                        {
-                            waitWithEventProcessing(500);
-                            if (actions.opencvRecognizesAndClick(screenshotPath + "breakthrough-ticket.png", 0.65, true, true).isEmpty())
-                            {
-                                Logger::log(QString("突破门票获取失败!"));
-                                return false;
-                            }
-                            waitRandomWithEventProcessing(1000, 200);
-
-                            // 获取突破挑战券数量：OCR 优先，失败时回退内存读取，均失败为 -1
-                            currentBreakthroughTicket = getBreakthroughTicket();
-
-                            waitRandomWithEventProcessing(1000, 200);
-
-                            //取消点击
-                            if (actions.clickInRoi(QRectF(37.0, 86.7, 61.3, 13.3), true).isEmpty())
-                            {
-                                Logger::log(QString("取消点击【结界挑战券】失败"));
-                                return false;
-                            }
-                        }
-
-                        waitRandomWithEventProcessing(1500, 200);
-
-                        //随机点击退出页面
-                        QString savePathReceiveRewards;
-
-                        // 随机生成 0 或 1
-                        if (QRandomGenerator::global()->bounded(2) == 0)
-                        {
-                            savePathReceiveRewards = actions.clickInRoi(QRectF(5.9, 19.0, 11.1, 62.3), true);
-                        }else
-                        {
-                            savePathReceiveRewards = actions.clickInRoi(QRectF(86.3, 19.6, 11.1, 62.3), true);
-                        }
-
-                        //点击奖励页面
-                        if (!savePathReceiveRewards.isEmpty())
-                        {
-                            Logger::log(QString("退出【奖励页面】成功"));
-                            isError = true;
-                            break;
-                        }else
-                        {
-                            //这里不需要重试
-                            Logger::log(QString("退出【奖励页面】失败"));
-                        }
-                    }
-                    waitWithEventProcessing(1000);
-                }
-                if (!isError)
-                {
-                    Logger::log(QString("等待探索完成超时"));
-                    return false;
-                }
+                //直接break退出战斗循环
+                break;
             }
             else
             {
@@ -394,7 +453,28 @@ namespace scenarios
             waitRandomWithEventProcessing(1500, 200);
         }
 
-        Logger::log(QStringLiteral("困28方案已完成"));
+        waitRandomWithEventProcessing(2000, 200);
+
+        Logger::log(QString("领取探索宝箱"));
+
+        //boss战斗结束后可能会有宝箱，需要都点1次
+        auto detections = actions.opencvFindAll(screenshotPath + "explore-treasure-chest.png", 0.65, true);
+        for (const auto& det : detections)
+        {
+            GameWindow::instance().clickInWindow(det.center);
+            waitRandomWithEventProcessing(1500, 200);
+            //识别是否有“获得奖励”，有就点没有不用管
+            if (!actions.ocrRecognizesAndClick("获得奖励", 0.55, true, QRectF(15.6, 10.4, 67.2, 72.4),
+                                               ocr::Enhance::Upscale).isEmpty())
+            {
+                Logger::log(QString("点击【获得奖励】"));
+                waitRandomWithEventProcessing(1500, 200);
+            }
+        }
+
+        waitWithEventProcessing(5000);
+
+        Logger::log(QStringLiteral("自动探索方案已完成"));
         return true;
     }
 
