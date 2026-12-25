@@ -447,15 +447,18 @@ QString TaskRunner::executeStep(const QJsonObject& step)
 
         case ConfigTypeEnum::SWIPE: {
                 Logger::log(QStringLiteral("开始进行滑动"));
-                // 起点（按下）/终点（抬起），单位为图片尺寸百分比；旧配置缺字段时用默认值
-                const QPointF fromPercent(step["swipeFromX"].toDouble(0.0), step["swipeFromY"].toDouble(0.0));
-                const QPointF toPercent(step["swipeToX"].toDouble(100.0), step["swipeToY"].toDouble(100.0));
+                // 起止点支持固定坐标/矩形区域，或 OCR / OpenCV / YOLO 识别 ROI 后随机取点；
+                // 旧配置无 *Mode 字段时按坐标点解析，保持原行为
+                const SwipeEndpoint fromEndpoint =
+                    ScriptActions::swipeEndpointFromConfig(step, QStringLiteral("swipeFrom"));
+                const SwipeEndpoint toEndpoint =
+                    ScriptActions::swipeEndpointFromConfig(step, QStringLiteral("swipeTo"));
                 // 轨迹类型跟随设置页的全局鼠标控制模式（直线/贝塞尔/S形/随机漫步），读内存缓存即时生效
                 const QString trajectory = SETTING_CONFIG.getMouseControlMode();
                 // 按下到抬起的总时长（毫秒），过短会被游戏判定为点击
                 const int durationMs = step["swipeDurationMs"].toInt(500);
                 savePath = recognizeWithRetry([&]() {
-                    return actions.swipeBetweenPoints(fromPercent, toPercent, trajectory, durationMs);
+                    return actions.swipeBetweenEndpoints(fromEndpoint, toEndpoint, trajectory, durationMs);
                 });
                 break;
         }

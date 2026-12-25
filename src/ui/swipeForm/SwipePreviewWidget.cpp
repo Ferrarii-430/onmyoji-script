@@ -47,6 +47,26 @@ void SwipePreviewWidget::setPoint2Percent(double x, double y)
     update();
 }
 
+void SwipePreviewWidget::setPointVisible(int index, bool visible)
+{
+    if (index == 2) {
+        point2Visible_ = visible;
+    } else {
+        point1Visible_ = visible;
+    }
+    update();
+}
+
+void SwipePreviewWidget::setPointRoiPercent(int index, const QRectF& roiPercent)
+{
+    if (index == 2) {
+        roi2Percent_ = roiPercent;
+    } else {
+        roi1Percent_ = roiPercent;
+    }
+    update();
+}
+
 void SwipePreviewWidget::setActivePoint(int index)
 {
     activePoint_ = (index == 2) ? 2 : 1;
@@ -84,6 +104,14 @@ QPointF SwipePreviewWidget::pointIn(const QPointF &percentPoint, const QRectF &c
 {
     return QPointF(canvas.x() + canvas.width() * percentPoint.x() / 100.0,
                    canvas.y() + canvas.height() * percentPoint.y() / 100.0);
+}
+
+QRectF SwipePreviewWidget::rectIn(const QRectF &percentRect, const QRectF &canvas) const
+{
+    return QRectF(canvas.x() + canvas.width() * percentRect.x() / 100.0,
+                  canvas.y() + canvas.height() * percentRect.y() / 100.0,
+                  canvas.width() * percentRect.width() / 100.0,
+                  canvas.height() * percentRect.height() / 100.0);
 }
 
 void SwipePreviewWidget::drawPointMarker(QPainter &painter, const QPointF &center,
@@ -135,30 +163,50 @@ void SwipePreviewWidget::paintEvent(QPaintEvent *)
     const QPointF p1 = pointIn(point1_, canvas);
     const QPointF p2 = pointIn(point2_, canvas);
 
-    // 滑动方向箭头：起点 → 终点
-    painter.setPen(QPen(QColor("#2ecc71"), 2, Qt::SolidLine, Qt::RoundCap));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawLine(p1, p2);
-    // 箭头头部：按方向画两条短线，距终点留出标记点半径避免被遮挡
-    const double dx = p2.x() - p1.x();
-    const double dy = p2.y() - p1.y();
-    const double len = std::hypot(dx, dy);
-    if (len > 1.0) {
-        constexpr double kHeadLen = 10.0;
-        constexpr double kHeadAngle = 0.5; // 弧度，约 28.6°
-        const double ux = dx / len;
-        const double uy = dy / len;
-        const QPointF tip = p2 - QPointF(ux, uy) * 10.0;
-        const QPointF head1(tip.x() - (ux * std::cos(kHeadAngle) - uy * std::sin(kHeadAngle)) * kHeadLen,
-                            tip.y() - (uy * std::cos(kHeadAngle) + ux * std::sin(kHeadAngle)) * kHeadLen);
-        const QPointF head2(tip.x() - (ux * std::cos(kHeadAngle) + uy * std::sin(kHeadAngle)) * kHeadLen,
-                            tip.y() - (uy * std::cos(kHeadAngle) - ux * std::sin(kHeadAngle)) * kHeadLen);
-        painter.drawLine(tip, head1);
-        painter.drawLine(tip, head2);
+    // 区域/识别框虚线预览：
+    // - Rect 模式下为该百分比矩形；
+    // - OCR 搜索区域也允许展示，便于确认取点范围。
+    if (!roi1Percent_.isEmpty() && roi1Percent_.isValid()) {
+        painter.setPen(QPen(QColor("#e74c3c"), 1.5, Qt::DashLine));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(rectIn(roi1Percent_, canvas));
+    }
+    if (!roi2Percent_.isEmpty() && roi2Percent_.isValid()) {
+        painter.setPen(QPen(QColor("#3498db"), 1.5, Qt::DashLine));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(rectIn(roi2Percent_, canvas));
     }
 
-    drawPointMarker(painter, p1, 1, QColor("#e74c3c")); // 起点：红
-    drawPointMarker(painter, p2, 2, QColor("#3498db")); // 终点：蓝
+    // 两端都可见时才绘制滑动方向箭头：起点 → 终点
+    if (point1Visible_ && point2Visible_) {
+        painter.setPen(QPen(QColor("#2ecc71"), 2, Qt::SolidLine, Qt::RoundCap));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawLine(p1, p2);
+        // 箭头头部：按方向画两条短线，距终点留出标记点半径避免被遮挡
+        const double dx = p2.x() - p1.x();
+        const double dy = p2.y() - p1.y();
+        const double len = std::hypot(dx, dy);
+        if (len > 1.0) {
+            constexpr double kHeadLen = 10.0;
+            constexpr double kHeadAngle = 0.5; // 弧度，约 28.6°
+            const double ux = dx / len;
+            const double uy = dy / len;
+            const QPointF tip = p2 - QPointF(ux, uy) * 10.0;
+            const QPointF head1(tip.x() - (ux * std::cos(kHeadAngle) - uy * std::sin(kHeadAngle)) * kHeadLen,
+                                tip.y() - (uy * std::cos(kHeadAngle) + ux * std::sin(kHeadAngle)) * kHeadLen);
+            const QPointF head2(tip.x() - (ux * std::cos(kHeadAngle) + uy * std::sin(kHeadAngle)) * kHeadLen,
+                                tip.y() - (uy * std::cos(kHeadAngle) - ux * std::sin(kHeadAngle)) * kHeadLen);
+            painter.drawLine(tip, head1);
+            painter.drawLine(tip, head2);
+        }
+    }
+
+    if (point1Visible_) {
+        drawPointMarker(painter, p1, 1, QColor("#e74c3c")); // 起点：红
+    }
+    if (point2Visible_) {
+        drawPointMarker(painter, p2, 2, QColor("#3498db")); // 终点：蓝
+    }
 }
 
 void SwipePreviewWidget::mousePressEvent(QMouseEvent *event)
@@ -170,6 +218,11 @@ void SwipePreviewWidget::mousePressEvent(QMouseEvent *event)
 
     const QRectF canvas = canvasRect();
     if (canvas.isEmpty()) {
+        return;
+    }
+
+    // 当前编辑点为识别模式时标记已隐藏，点击预览不再取点
+    if ((activePoint_ == 2 && !point2Visible_) || (activePoint_ == 1 && !point1Visible_)) {
         return;
     }
 

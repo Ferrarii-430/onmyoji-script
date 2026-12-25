@@ -244,11 +244,13 @@ void EditTaskDialog::onTestButtonClick()
         emit imagePathRequested(savePath); // 发射信号
     } else if (type == "SWIPE") {
         QJsonObject json = swipeForm->toJson();
-        const QPointF fromPercent(json["swipeFromX"].toDouble(), json["swipeFromY"].toDouble());
-        const QPointF toPercent(json["swipeToX"].toDouble(), json["swipeToY"].toDouble());
+        const SwipeEndpoint fromEndpoint =
+            ScriptActions::swipeEndpointFromConfig(json, QStringLiteral("swipeFrom"));
+        const SwipeEndpoint toEndpoint =
+            ScriptActions::swipeEndpointFromConfig(json, QStringLiteral("swipeTo"));
         // 轨迹类型与任务执行一致：跟随设置页的全局鼠标控制模式
-        QString savePath = ScriptActions::instance().swipeBetweenPoints(
-            fromPercent, toPercent,
+        QString savePath = ScriptActions::instance().swipeBetweenEndpoints(
+            fromEndpoint, toEndpoint,
             SETTING_CONFIG.getMouseControlMode(),
             json["swipeDurationMs"].toInt(500));
         if (savePath.isEmpty())
@@ -378,10 +380,61 @@ bool EditTaskDialog::validateSwipeFormData(const QJsonObject &data)
         return false;
     }
 
-    // 起止点重合时滑动无位移，会被游戏视为一次点击，属于配置错误
-    const QPointF from(data["swipeFromX"].toDouble(), data["swipeFromY"].toDouble());
-    const QPointF to(data["swipeToX"].toDouble(), data["swipeToY"].toDouble());
-    if (qFuzzyCompare(from.x(), to.x()) && qFuzzyCompare(from.y(), to.y())) {
+    auto validateEndpoint = [this, &data](const QString& prefix, const QString& label) -> bool {
+        const SwipeEndpoint ep = ScriptActions::swipeEndpointFromConfig(data, prefix);
+        switch (ep.mode)
+        {
+            case SwipeEndpoint::Mode::Point:
+                if (ep.pointPercent.x() < 0.0 || ep.pointPercent.x() > 100.0
+                    || ep.pointPercent.y() < 0.0 || ep.pointPercent.y() > 100.0) {
+                    QMessageBox::warning(this, "警告",
+                        QString("%1坐标必须在 0~100 百分比范围内！").arg(label));
+                    return false;
+                }
+                return true;
+            case SwipeEndpoint::Mode::Rect:
+                if (ep.rectPercent.width() <= 0.0 || ep.rectPercent.height() <= 0.0) {
+                    QMessageBox::warning(this, "警告",
+                        QString("%1随机区域的宽/高必须大于 0！").arg(label));
+                    return false;
+                }
+                return true;
+            case SwipeEndpoint::Mode::Ocr:
+                if (ep.ocrText.trimmed().isEmpty()) {
+                    QMessageBox::warning(this, "警告",
+                        QString("%1OCR 识别文本不能为空！").arg(label));
+                    return false;
+                }
+                return true;
+            case SwipeEndpoint::Mode::Opencv:
+                if (ep.templatePath.trimmed().isEmpty()) {
+                    QMessageBox::warning(this, "警告",
+                        QString("%1OpenCV 模板图片不能为空！").arg(label));
+                    return false;
+                }
+                return true;
+            case SwipeEndpoint::Mode::Yolo:
+                if (ep.yoloLabel.trimmed().isEmpty()) {
+                    QMessageBox::warning(this, "警告",
+                        QString("%1YOLO 识别标签不能为空！").arg(label));
+                    return false;
+                }
+                return true;
+        }
+        return true;
+    };
+
+    if (!validateEndpoint(QStringLiteral("swipeFrom"), QStringLiteral("点1（按下）"))
+        || !validateEndpoint(QStringLiteral("swipeTo"), QStringLiteral("点2（抬起）"))) {
+        return false;
+    }
+
+    // 仅固定坐标点模式做重合检查；区域/识别模式为随机取点，不在此静态拦截
+    const SwipeEndpoint from = ScriptActions::swipeEndpointFromConfig(data, QStringLiteral("swipeFrom"));
+    const SwipeEndpoint to = ScriptActions::swipeEndpointFromConfig(data, QStringLiteral("swipeTo"));
+    if (from.mode == SwipeEndpoint::Mode::Point && to.mode == SwipeEndpoint::Mode::Point
+        && qFuzzyCompare(from.pointPercent.x(), to.pointPercent.x())
+        && qFuzzyCompare(from.pointPercent.y(), to.pointPercent.y())) {
         QMessageBox::warning(this, "警告", "点1（按下）与点2（抬起）不能重合！");
         return false;
     }

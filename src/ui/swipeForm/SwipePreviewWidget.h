@@ -27,6 +27,11 @@ public:
     void setPoint1Percent(double x, double y);
     void setPoint2Percent(double x, double y);
 
+    // 控制端点标记是否显示：识别类端点执行前尚无固定点，隐藏避免误导
+    void setPointVisible(int index, bool visible);
+    // 设置端点对应的百分比 ROI 矩形（区域/识别框预览）；传空矩形清除虚线框
+    void setPointRoiPercent(int index, const QRectF& roiPercent);
+
     // 设置当前编辑点（1=起点按下 / 2=终点抬起），点击画布时取点落到该点；
     // 当前编辑点在预览中高亮显示
     void setActivePoint(int index);
@@ -47,6 +52,8 @@ private:
     QRectF canvasRect() const;
     // 根据百分比在给定画布上计算标记点位置
     QPointF pointIn(const QPointF &percentPoint, const QRectF &canvas) const;
+    // 百分比矩形映射到画布矩形
+    QRectF rectIn(const QRectF &percentRect, const QRectF &canvas) const;
     // 绘制单个标记点（编号 + 高亮圈）
     void drawPointMarker(QPainter &painter, const QPointF &center,
                          int index, const QColor &color) const;
@@ -54,6 +61,10 @@ private:
     QPixmap image_;
     QPointF point1_{25.0, 70.0}; // 起点（按下），默认左下区域
     QPointF point2_{75.0, 30.0}; // 终点（抬起），默认右上区域
+    bool point1Visible_ = true;
+    bool point2Visible_ = true;
+    QRectF roi1Percent_;         // 起点 ROI 区域虚线框（百分比）
+    QRectF roi2Percent_;         // 终点 ROI 区域虚线框（百分比）
     int activePoint_ = 1;        // 当前编辑点：1 或 2
 };
 

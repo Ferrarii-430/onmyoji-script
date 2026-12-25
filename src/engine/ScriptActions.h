@@ -2,6 +2,7 @@
 #define SCRIPTACTIONS_H
 
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QObject>
 #include <QRectF>
 #include <QString>
@@ -68,6 +69,32 @@ constexpr Enhance PixelEnhanceMask = Enhance::Grayscale | Enhance::Contrast
                                      | Enhance::Sharpen | Enhance::AutoInvert;
 
 } // namespace ocr
+
+// 滑动端点配置：支持固定百分比坐标、百分比矩形（内部随机取点），
+// 以及 OCR / OpenCV / YOLO 识别结果 ROI（在同一张截图上识别后随机取点）。
+struct SwipeEndpoint {
+    enum class Mode { Point, Rect, Ocr, Opencv, Yolo };
+    Mode mode = Mode::Point;
+
+    QPointF pointPercent;   // Point：百分比坐标（0~100）
+    QRectF rectPercent;     // Rect：百分比矩形（x,y,w,h），内部随机取点
+
+    // OCR 模式
+    QString ocrText;
+    double ocrScore = 0.55;
+    QRectF ocrSearchRoiPercent = QRectF(0.0, 0.0, 100.0, 100.0);
+    ocr::Enhance ocrEnhance = ocr::Enhance::Upscale;
+
+    // OpenCV 模式：模板路径、内联图或 data URI
+    QString templatePath;
+    double opencvScore = 0.55;
+    bool colorCheck = false;
+    cv::Size templateCaptureSize;
+
+    // YOLO 模式
+    QString yoloLabel;
+    double yoloScore = 0.55;
+};
 
 // 脚本动作层：对外提供"识别 + 点击"的高层原子动作，
 // 由 TaskRunner / 场景逻辑调用。
@@ -184,6 +211,28 @@ public:
                                const QString& trajectoryType = QStringLiteral("BEZIER"),
                                int durationMs = 500,
                                bool skipCollaborationGuard = false);
+    // 新增重载：起止点可传 QRectF（百分比区域），在区域内随机取点；
+    // 支持 QPointF -> QRectF、QRectF -> QPointF、QRectF -> QRectF。
+    QString swipeBetweenPoints(const QRectF& fromRoiPercent, const QPointF& toPercent,
+                               const QString& trajectoryType = QStringLiteral("BEZIER"),
+                               int durationMs = 500,
+                               bool skipCollaborationGuard = false);
+    QString swipeBetweenPoints(const QPointF& fromPercent, const QRectF& toRoiPercent,
+                               const QString& trajectoryType = QStringLiteral("BEZIER"),
+                               int durationMs = 500,
+                               bool skipCollaborationGuard = false);
+    QString swipeBetweenPoints(const QRectF& fromRoiPercent, const QRectF& toRoiPercent,
+                               const QString& trajectoryType = QStringLiteral("BEZIER"),
+                               int durationMs = 500,
+                               bool skipCollaborationGuard = false);
+    // 端点可各自使用固定坐标/区域或 OCR / OpenCV / YOLO 识别 ROI 后执行拖拽
+    // recognition 模式全部在同一张截图内解析，避免多次截图导致起点终点画面对不上
+    QString swipeBetweenEndpoints(const SwipeEndpoint& from, const SwipeEndpoint& to,
+                                  const QString& trajectoryType = QStringLiteral("BEZIER"),
+                                  int durationMs = 500,
+                                  bool skipCollaborationGuard = false);
+    // 从步骤配置解析滑动端点（prefix 为 swipeFrom / swipeTo）
+    static SwipeEndpoint swipeEndpointFromConfig(const QJsonObject& step, const QString& prefix);
 
     // YOLO 识别（纯识别，不点击）。返回所有检测结果，由调用方决定如何处理
     std::vector<Detection> yoloRecognizes(double threshold);

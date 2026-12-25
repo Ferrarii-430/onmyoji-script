@@ -1366,6 +1366,109 @@ QString ScriptActions::swipeBetweenPoints(const QPointF& fromPercent, const QPoi
                                           const QString& trajectoryType, const int durationMs,
                                           const bool skipCollaborationGuard)
 {
+    SwipeEndpoint from;
+    from.mode = SwipeEndpoint::Mode::Point;
+    from.pointPercent = fromPercent;
+    SwipeEndpoint to;
+    to.mode = SwipeEndpoint::Mode::Point;
+    to.pointPercent = toPercent;
+    return swipeBetweenEndpoints(from, to, trajectoryType, durationMs, skipCollaborationGuard);
+}
+
+QString ScriptActions::swipeBetweenPoints(const QRectF& fromRoiPercent, const QPointF& toPercent,
+                                          const QString& trajectoryType, const int durationMs,
+                                          const bool skipCollaborationGuard)
+{
+    SwipeEndpoint from;
+    from.mode = SwipeEndpoint::Mode::Rect;
+    from.rectPercent = fromRoiPercent;
+    SwipeEndpoint to;
+    to.mode = SwipeEndpoint::Mode::Point;
+    to.pointPercent = toPercent;
+    return swipeBetweenEndpoints(from, to, trajectoryType, durationMs, skipCollaborationGuard);
+}
+
+QString ScriptActions::swipeBetweenPoints(const QPointF& fromPercent, const QRectF& toRoiPercent,
+                                          const QString& trajectoryType, const int durationMs,
+                                          const bool skipCollaborationGuard)
+{
+    SwipeEndpoint from;
+    from.mode = SwipeEndpoint::Mode::Point;
+    from.pointPercent = fromPercent;
+    SwipeEndpoint to;
+    to.mode = SwipeEndpoint::Mode::Rect;
+    to.rectPercent = toRoiPercent;
+    return swipeBetweenEndpoints(from, to, trajectoryType, durationMs, skipCollaborationGuard);
+}
+
+QString ScriptActions::swipeBetweenPoints(const QRectF& fromRoiPercent, const QRectF& toRoiPercent,
+                                          const QString& trajectoryType, const int durationMs,
+                                          const bool skipCollaborationGuard)
+{
+    SwipeEndpoint from;
+    from.mode = SwipeEndpoint::Mode::Rect;
+    from.rectPercent = fromRoiPercent;
+    SwipeEndpoint to;
+    to.mode = SwipeEndpoint::Mode::Rect;
+    to.rectPercent = toRoiPercent;
+    return swipeBetweenEndpoints(from, to, trajectoryType, durationMs, skipCollaborationGuard);
+}
+
+SwipeEndpoint ScriptActions::swipeEndpointFromConfig(const QJsonObject& step, const QString& prefix)
+{
+    SwipeEndpoint ep;
+
+    const QString mode = step.value(prefix + QStringLiteral("Mode")).toString().trimmed().toUpper();
+    if (mode == QStringLiteral("RECT")) {
+        ep.mode = SwipeEndpoint::Mode::Rect;
+    } else if (mode == QStringLiteral("OCR")) {
+        ep.mode = SwipeEndpoint::Mode::Ocr;
+    } else if (mode == QStringLiteral("OPENCV")) {
+        ep.mode = SwipeEndpoint::Mode::Opencv;
+    } else if (mode == QStringLiteral("YOLO")) {
+        ep.mode = SwipeEndpoint::Mode::Yolo;
+    } else {
+        // 旧配置没有 *Mode 字段，默认仍按坐标点执行
+        ep.mode = SwipeEndpoint::Mode::Point;
+    }
+
+    const bool isTo = (prefix == QStringLiteral("swipeTo"));
+    const double defaultPoint = isTo ? 100.0 : 0.0;
+    ep.pointPercent = QPointF(step.value(prefix + QStringLiteral("X")).toDouble(defaultPoint),
+                              step.value(prefix + QStringLiteral("Y")).toDouble(defaultPoint));
+    ep.rectPercent = QRectF(step.value(prefix + QStringLiteral("RectX")).toDouble(0.0),
+                            step.value(prefix + QStringLiteral("RectY")).toDouble(0.0),
+                            step.value(prefix + QStringLiteral("RectW")).toDouble(10.0),
+                            step.value(prefix + QStringLiteral("RectH")).toDouble(10.0));
+
+    ep.ocrText = step.value(prefix + QStringLiteral("OcrText")).toString();
+    ep.ocrScore = step.value(prefix + QStringLiteral("OcrScore")).toDouble(0.55);
+    ep.ocrSearchRoiPercent = QRectF(
+        step.value(prefix + QStringLiteral("OcrRoiX")).toDouble(0.0),
+        step.value(prefix + QStringLiteral("OcrRoiY")).toDouble(0.0),
+        step.value(prefix + QStringLiteral("OcrRoiW")).toDouble(100.0),
+        step.value(prefix + QStringLiteral("OcrRoiH")).toDouble(100.0));
+    ep.ocrEnhance = static_cast<ocr::Enhance>(
+        step.value(prefix + QStringLiteral("OcrEnhance"))
+            .toInt(static_cast<int>(ocr::Enhance::Upscale)));
+
+    ep.templatePath = step.value(prefix + QStringLiteral("Image")).toString();
+    ep.opencvScore = step.value(prefix + QStringLiteral("OcvScore")).toDouble(0.55);
+    ep.colorCheck = step.value(prefix + QStringLiteral("ColorCheck")).toBool(false);
+    ep.templateCaptureSize = cv::Size(
+        step.value(prefix + QStringLiteral("CaptureWidth")).toInt(0),
+        step.value(prefix + QStringLiteral("CaptureHeight")).toInt(0));
+
+    ep.yoloLabel = step.value(prefix + QStringLiteral("YoloLabel")).toString();
+    ep.yoloScore = step.value(prefix + QStringLiteral("YoloScore")).toDouble(0.55);
+
+    return ep;
+}
+
+QString ScriptActions::swipeBetweenEndpoints(const SwipeEndpoint& from, const SwipeEndpoint& to,
+                                             const QString& trajectoryType, const int durationMs,
+                                             const bool skipCollaborationGuard)
+{
     // 协作弹窗守卫：滑动无识别，被弹窗遮挡不会表现为失败，
     // 与 clickInRoi 同理改为滑动前先扫协作弹窗（命中则点击取消并等待 1s）
     if (m_collaborationGuardEnabled && !skipCollaborationGuard)
@@ -1380,17 +1483,209 @@ QString ScriptActions::swipeBetweenPoints(const QPointF& fromPercent, const QPoi
         return QString();
     }
 
-    // 百分比 -> 像素，与 clickInRoi 相同的换算方式，并夹取到图片范围内
-    const cv::Point fromPt(
-        cvRound(winImg.cols * fromPercent.x() / 100.0),
-        cvRound(winImg.rows * fromPercent.y() / 100.0));
-    const cv::Point toPt(
-        cvRound(winImg.cols * toPercent.x() / 100.0),
-        cvRound(winImg.rows * toPercent.y() / 100.0));
-    const cv::Point clampFrom(std::clamp(fromPt.x, 0, winImg.cols - 1),
-                              std::clamp(fromPt.y, 0, winImg.rows - 1));
-    const cv::Point clampTo(std::clamp(toPt.x, 0, winImg.cols - 1),
-                            std::clamp(toPt.y, 0, winImg.rows - 1));
+    const cv::Rect fullRect(0, 0, winImg.cols, winImg.rows);
+
+    auto percentPointToPixel = [&winImg](const QPointF& percent) {
+        const int px = cvRound(winImg.cols * percent.x() / 100.0);
+        const int py = cvRound(winImg.rows * percent.y() / 100.0);
+        return cv::Point(std::clamp(px, 0, std::max(0, winImg.cols - 1)),
+                         std::clamp(py, 0, std::max(0, winImg.rows - 1)));
+    };
+
+    auto percentRectToPixel = [&](const QRectF& percent) {
+        const QRectF r = percent.normalized();
+        const int px = static_cast<int>(std::lround(winImg.cols * r.x() / 100.0));
+        const int py = static_cast<int>(std::lround(winImg.rows * r.y() / 100.0));
+        const int pw = static_cast<int>(std::lround(winImg.cols * r.width() / 100.0));
+        const int ph = static_cast<int>(std::lround(winImg.rows * r.height() / 100.0));
+        return cv::Rect(px, py, pw, ph) & fullRect;
+    };
+
+    auto resolvedPercentText = [&winImg](const cv::Point& pt) {
+        return QString("%1,%2")
+            .arg(static_cast<double>(pt.x) * 100.0 / winImg.cols, 0, 'f', 2)
+            .arg(static_cast<double>(pt.y) * 100.0 / winImg.rows, 0, 'f', 2);
+    };
+
+    auto resolveEndpoint = [&](const SwipeEndpoint& ep, const QString& role,
+                               cv::Point& outPoint, cv::Rect& outRoi,
+                               QString& outDesc) -> bool
+    {
+        outRoi = cv::Rect();
+
+        auto fail = [&](const QString& reason) {
+            Logger::log(QString("滑动%1解析失败: %2").arg(role, reason));
+            return false;
+        };
+
+        switch (ep.mode)
+        {
+            case SwipeEndpoint::Mode::Point:
+                outPoint = percentPointToPixel(ep.pointPercent);
+                outDesc = QString("%1,%2").arg(ep.pointPercent.x()).arg(ep.pointPercent.y());
+                return true;
+
+            case SwipeEndpoint::Mode::Rect:
+            {
+                const QRectF r = ep.rectPercent.normalized();
+                if (r.width() <= 0.0 || r.height() <= 0.0) {
+                    return fail(QString("矩形区域无效(%1,%2,%3,%4)")
+                                    .arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()));
+                }
+                outRoi = percentRectToPixel(r);
+                if (outRoi.width <= 0 || outRoi.height <= 0) {
+                    return fail(QString("矩形区域换算像素后为空(%1,%2,%3,%4)")
+                                    .arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()));
+                }
+                outPoint = vision::randomPointInRect(outRoi);
+                outDesc = resolvedPercentText(outPoint);
+                Logger::log(QString("滑动%1 区域(%2,%3,%4,%5)%% 随机取点(%6,%7)")
+                                .arg(role)
+                                .arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())
+                                .arg(outPoint.x).arg(outPoint.y));
+                return true;
+            }
+
+            case SwipeEndpoint::Mode::Ocr:
+            {
+                if (ep.ocrText.trimmed().isEmpty()) {
+                    return fail(QStringLiteral("OCR文本为空"));
+                }
+                cv::Mat ocrImg;
+                double roiScale = 1.0;
+                bool cropped = false;
+                const cv::Rect roiRect = computeOcrRoi(winImg, ep.ocrSearchRoiPercent,
+                                                       roiScale, cropped, ep.ocrEnhance, ocrImg);
+                if (ocrImg.empty()) {
+                    ocrImg = winImg;
+                }
+                const QJsonObject result = vision::runRapidOCR(
+                    ocrImg, cropped ? OCR_PADDING_ROI : OCR_PADDING_FULL);
+                const QJsonArray dataArray = result["data"].toArray();
+                for (const QJsonValue& value : dataArray) {
+                    const QJsonObject item = value.toObject();
+                    const QString text = item["text"].toString();
+                    if (!comparesEqual(text, ep.ocrText)) {
+                        continue;
+                    }
+                    const double score = item["score"].toDouble();
+                    if (score < ep.ocrScore) {
+                        continue;
+                    }
+                    outRoi = ocrBoxToRect(item["box"].toArray(), roiRect, roiScale);
+                    if (outRoi.width <= 0 || outRoi.height <= 0) {
+                        continue;
+                    }
+                    outPoint = vision::randomPointInRect(outRoi);
+                    outDesc = resolvedPercentText(outPoint);
+                    Logger::log(QString("滑动%1 OCR命中[%2] ROI=(%3,%4,%5x%6) 分数=%7")
+                                    .arg(role, text)
+                                    .arg(outRoi.x).arg(outRoi.y)
+                                    .arg(outRoi.width).arg(outRoi.height)
+                                    .arg(score, 0, 'f', 4));
+                    return true;
+                }
+                return fail(QString("OCR未识别到文字[%1]（阈值=%2）")
+                                .arg(ep.ocrText).arg(ep.ocrScore, 0, 'f', 2));
+            }
+
+            case SwipeEndpoint::Mode::Opencv:
+            {
+                if (ep.templatePath.trimmed().isEmpty()) {
+                    return fail(QStringLiteral("OpenCV模板为空"));
+                }
+                const bool isInline = vision::looksLikeInlineImage(ep.templatePath);
+                const QString tempSavePath = resolveTemplatePath(
+                    ep.templatePath, AppPaths::instance().screenshotPath());
+                if (tempSavePath.isEmpty()) {
+                    return fail(QStringLiteral("OpenCV模板路径非法或加载失败"));
+                }
+                if (isInline && ep.templateCaptureSize.width > 0 && ep.templateCaptureSize.height > 0) {
+                    vision::saveTemplateCaptureSize(tempSavePath, ep.templateCaptureSize);
+                }
+                bool templateCacheHit = false;
+                const auto templWithMask = loadTemplateWithMask(tempSavePath, templateCacheHit);
+                if (templWithMask.gray.empty()) {
+                    return fail(QStringLiteral("OpenCV模板图片加载失败: ") + tempSavePath);
+                }
+                const cv::Size templCaptureSize = vision::loadTemplateCaptureSize(tempSavePath);
+                cv::Mat templColor;
+                if (ep.colorCheck) {
+                    bool colorCacheHit = false;
+                    templColor = loadTemplateColor(tempSavePath, colorCacheHit);
+                }
+                cv::Rect matchRectBase;
+                double score = 0.0;
+                vision::ScaleInfo scaleInfo;
+                const bool found = vision::findTemplate(
+                    winImg, templWithMask.gray, matchRectBase, score, ep.opencvScore,
+                    &scaleInfo, templWithMask.mask, templCaptureSize);
+                if (!found) {
+                    return fail(QString("OpenCV未找到匹配区域（阈值=%1）")
+                                    .arg(ep.opencvScore, 0, 'f', 2));
+                }
+                outRoi = vision::convertNormalizedRectToCapture(matchRectBase, scaleInfo);
+                if (ep.colorCheck && !vision::verifyHsvColorMatch(winImg, templColor, outRoi)) {
+                    return fail(QString("OpenCV颜色校验未通过"));
+                }
+                if (outRoi.width <= 0 || outRoi.height <= 0) {
+                    return fail(QStringLiteral("OpenCV识别框无效"));
+                }
+                outPoint = vision::randomPointInRect(outRoi);
+                outDesc = resolvedPercentText(outPoint);
+                Logger::log(QString("滑动%1 OpenCV命中 ROI=(%2,%3,%4x%5) 分数=%6")
+                                .arg(role)
+                                .arg(outRoi.x).arg(outRoi.y)
+                                .arg(outRoi.width).arg(outRoi.height)
+                                .arg(score, 0, 'f', 4));
+                return true;
+            }
+
+            case SwipeEndpoint::Mode::Yolo:
+            {
+                if (ep.yoloLabel.trimmed().isEmpty()) {
+                    return fail(QStringLiteral("YOLO标签为空"));
+                }
+                const auto detections = YOLODetector::getInstance().detect(winImg, ep.yoloScore);
+                for (const auto& det : detections) {
+                    const QString label = ClassNameCache::getClassName(det.class_id);
+                    if (!comparesEqual(label, ep.yoloLabel)) {
+                        continue;
+                    }
+                    outRoi = det.bbox;
+                    if (outRoi.width <= 0 || outRoi.height <= 0) {
+                        continue;
+                    }
+                    outPoint = vision::randomPointInRect(outRoi);
+                    outDesc = resolvedPercentText(outPoint);
+                    Logger::log(QString("滑动%1 YOLO命中[%2] ROI=(%3,%4,%5x%6) 置信度=%7")
+                                    .arg(role, label)
+                                    .arg(outRoi.x).arg(outRoi.y)
+                                    .arg(outRoi.width).arg(outRoi.height)
+                                    .arg(det.confidence, 0, 'f', 4));
+                    return true;
+                }
+                return fail(QString("YOLO未识别到标签[%1]（阈值=%2）")
+                                .arg(ep.yoloLabel).arg(ep.yoloScore, 0, 'f', 2));
+            }
+        }
+        return fail(QStringLiteral("未知取点模式"));
+    };
+
+    cv::Point fromPt, toPt;
+    cv::Rect fromRoi, toRoi;
+    QString fromDesc = QString("%1,%2").arg(from.pointPercent.x()).arg(from.pointPercent.y());
+    QString toDesc = QString("%1,%2").arg(to.pointPercent.x()).arg(to.pointPercent.y());
+    if (!resolveEndpoint(from, QStringLiteral("起点A"), fromPt, fromRoi, fromDesc)
+        || !resolveEndpoint(to, QStringLiteral("终点B"), toPt, toRoi, toDesc))
+    {
+        return QString();
+    }
+
+    const cv::Point clampFrom(std::clamp(fromPt.x, 0, std::max(0, winImg.cols - 1)),
+                              std::clamp(fromPt.y, 0, std::max(0, winImg.rows - 1)));
+    const cv::Point clampTo(std::clamp(toPt.x, 0, std::max(0, winImg.cols - 1)),
+                            std::clamp(toPt.y, 0, std::max(0, winImg.rows - 1)));
 
     // 轨迹类型字符串 -> MouseSimulator 枚举；未知值回退为贝塞尔曲线
     TrajectoryType trajectory = TrajectoryType::BEZIER;
@@ -1404,14 +1699,20 @@ QString ScriptActions::swipeBetweenPoints(const QPointF& fromPercent, const QPoi
 
     // 保存带起止点、滑动方向标记的结果图
     cv::Mat resultImg = winImg.clone();
+    if (fromRoi.width > 0 && fromRoi.height > 0) {
+        cv::rectangle(resultImg, fromRoi, cv::Scalar(255, 128, 0), 2, cv::LINE_AA);
+    }
+    if (toRoi.width > 0 && toRoi.height > 0) {
+        cv::rectangle(resultImg, toRoi, cv::Scalar(0, 128, 255), 2, cv::LINE_AA);
+    }
     cv::arrowedLine(resultImg, clampFrom, clampTo, cv::Scalar(0, 255, 0), 2, cv::LINE_AA);
     cv::circle(resultImg, clampFrom, 6, cv::Scalar(0, 97, 255), 2, cv::LINE_AA);   // 起点橙红
     cv::circle(resultImg, clampTo, 6, cv::Scalar(255, 144, 30), 2, cv::LINE_AA);   // 终点蓝橙
 
     GameWindow::instance().swipeInWindow(clampFrom, clampTo, trajectory, durationMs,
-        QString("滑动(%1,%2)%% -> (%3,%4)%% 轨迹:%5 时长:%6ms")
-            .arg(fromPercent.x()).arg(fromPercent.y())
-            .arg(toPercent.x()).arg(toPercent.y())
+        QString("滑动(%1)%% -> (%2)%% 轨迹:%3 时长:%4ms")
+            .arg(fromDesc)
+            .arg(toDesc)
             .arg(trajectoryType, QString::number(durationMs)));
     return saveResultAndShow(resultImg);
 }
