@@ -80,9 +80,10 @@ bool executeArena()
 
     if (actions.ocrContainsText("点击空白处跳过", kOcrScore, QRectF(19.4, 67.6, 60.4, 32.4), ocr::Enhance::Upscale))
     {
-        waitWithEventProcessing(2000);
+        waitWithEventProcessing(3000);
         if (actions.ocrRecognizesAndClick("点击空白处跳过", kOcrScore, randomClick, QRectF(19.4, 67.6, 60.4, 32.4), ocr::Enhance::Upscale).isEmpty())
         {
+            Logger::log(QString("点击【点击空白处跳过】失败"));
             return false;
         }
     }
@@ -168,7 +169,19 @@ bool executeArena()
 
     if (isFlipTheCard)
     {
+        waitWithEventProcessing(1000);
         //此时对手可能还在翻牌，但是我方开启了自动，会导致后续的自动无法快速开启，虽然没影响
+        bool isEnterCombat = false;
+        for (int i = 0; i < 60; ++i)
+        {
+            if (!actions.opencvContains(screenshotPath + "arena-confirmed.png", 0.65, true))
+            {
+                Logger::log(QString("对手已完成翻牌"));
+                isEnterCombat = true;
+            }
+            waitWithEventProcessing(1000);
+            Logger::log(QString("等待对手翻牌中...(%1/%2)").arg(i).arg(kBattleEnterPollCount));
+        }
     }
 
     // 3. 进入战斗后确保开启「自动」,如果对面是手动上场，那就不管了，挂满30s会开自动的
