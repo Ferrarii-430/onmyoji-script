@@ -167,23 +167,6 @@ bool executeArena()
         return false;
     }
 
-    if (isFlipTheCard)
-    {
-        waitWithEventProcessing(1000);
-        //此时对手可能还在翻牌，但是我方开启了自动，会导致后续的自动无法快速开启，虽然没影响
-        bool isEnterCombat = false;
-        for (int i = 0; i < 60; ++i)
-        {
-            if (!actions.opencvContains(screenshotPath + "arena-confirmed.png", 0.65, true))
-            {
-                Logger::log(QString("对手已完成翻牌"));
-                isEnterCombat = true;
-            }
-            waitWithEventProcessing(1000);
-            Logger::log(QString("等待对手翻牌中...(%1/%2)").arg(i).arg(kBattleEnterPollCount));
-        }
-    }
-
     // 3. 进入战斗后确保开启「自动」,如果对面是手动上场，那就不管了，挂满30s会开自动的
     bool actionPosition = false;
     for (int i = 1; i <= kBattleEnterPollCount && TaskRunner::instance().isRunning(); ++i)
@@ -193,12 +176,6 @@ bool executeArena()
         if (actions.yoloContainsLabels(0.5, {"common-exit-battle"}, false))
         {
             Logger::log(QString("已进入斗技战斗"));
-            waitWithEventProcessing(5000);
-            if (!actions.ocrRecognizesAndClick("手动", 0.55, randomClick, QRectF(0.0, 76.4, 18.7, 23.6), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())
-            {
-                //有手动就点一下 没有不用管，反正时间到了会自动
-                Logger::log(QString("开启自动战斗"));
-            }
             actionPosition = true;
             break;
         }
@@ -217,6 +194,7 @@ bool executeArena()
     // 4. 轮询等待战斗结束（胜利/失败结算界面），出现后点击结算继续
     bool isEnd = false;
     bool isWin = false;
+    bool isAuto = false;
     for (int i = 0; i < kBattlePollCount && TaskRunner::instance().isRunning(); ++i) {
         Logger::log(QString("等待战斗结束...(%1/%2)").arg(i+1).arg(kBattlePollCount));
         waitWithEventProcessing(kBattlePollInterval);
@@ -235,6 +213,14 @@ bool executeArena()
             isEnd = true;
             isWin = false;
             break;
+        }
+
+        waitWithEventProcessing(100);
+
+        if (!isAuto && !actions.ocrRecognizesAndClick("手动", 0.55, randomClick, QRectF(0.0, 76.4, 18.7, 23.6), ocr::Enhance::Upscale | ocr::Enhance::AutoInvert).isEmpty())
+        {
+            Logger::log(QString("开启自动战斗"));
+            isAuto = true;
         }
     }
     if (!isEnd) {

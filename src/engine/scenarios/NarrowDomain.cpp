@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 
@@ -16,6 +17,7 @@
 #include "src/engine/ScriptActions.h"
 #include "src/engine/TaskRunner.h"
 #include "src/game/GameWindow.h"
+#include "src/game/UiTextReader.h"
 #include "src/utils/ScenarioHelpers.h"
 #include "src/utils/SoulPresetSwitcher.h"
 #include "src/vision/Geometry.h"
@@ -101,6 +103,153 @@ namespace scenarios
                 {5, 12232},
             };
             return presets;
+        }
+
+        // 从内存读取当前成绩：界面上是一条「当前成绩」文案和数字（如 4267）。
+        // 与结界突破门票/斗技荣誉值同一条读取链路，用 UiTextReader 扫描 UI 文本，
+        // 走 ntdll 不经过 OCR。一次性读取：缓存命中毫秒级返回；
+        // 没找到就强制重扫一次再找。失败返回 -1。
+        int getCurrentScoreFromMemory()
+        {
+            UiTextReader& reader = UiTextReader::instance();
+            if (!reader.bind(GameWindow::instance().currentPid()))
+            {
+                Logger::log(QStringLiteral("当前成绩内存读取失败：无法打开游戏进程"));
+                return -1;
+            }
+
+            // 解析纯数字文本：允许千分位逗号与空格（如 "4267" / "4,267"），失败返回 -1
+            auto parseNumber = [](const QString& raw) -> int
+            {
+                QString digits = raw;
+                digits.remove(QLatin1Char(','));
+                digits.remove(QChar(0xFF0C)); // 全角逗号「，」
+                digits.remove(QLatin1Char(' '));
+                digits.remove(QLatin1Char('\t'));
+                if (digits.isEmpty()) return -1;
+                for (const QChar ch : digits)
+                {
+                    if (!ch.isDigit()) return -1;
+                }
+                bool ok = false;
+                const int value = digits.toInt(&ok);
+                return ok ? value : -1;
+            };
+
+            auto findScore = [&reader, &parseNumber](int& out) -> bool
+            {
+                QVector<UiTextReader::Item> items;
+                if (!reader.readAll(items)) return false;
+
+                // 1. 定位「当前成绩」文案记录
+                const UiTextReader::Item* label = nullptr;
+                for (const UiTextReader::Item& item : items)
+                {
+                    if (item.text.contains(QStringLiteral("当前成绩")))
+                    {
+                        label = &item;
+                        break;
+                    }
+                }
+                if (!label) return false;
+
+                // 2. 文案与数字在同一条记录里，如「当前成绩:4267」/「当前成绩 4,267」
+                static const QRegularExpression inTextRe(
+                    QStringLiteral("当前成绩\\s*[:：]?\\s*([0-9][0-9,，\\s]*)"));
+                const QRegularExpressionMatch match = inTextRe.match(label->text);
+                if (match.hasMatch())
+                {
+                    const int value = parseNumber(match.captured(1));
+                    if (value >= 0)
+                    {
+                        Logger::log(QString("当前成绩内存读取: %1（原始文本=[%2]）")
+                                        .arg(value)
+                                        .arg(label->text));
+                        out = value;
+                        return true;
+                    }
+                }
+
+                // 3. 文案与数字是两条独立记录：在同一内存区域（同一 UI 面板）里
+                //    找离文案最近的纯数字记录（与六道之门回合数定位方式一致）
+                constexpr uint64_t kMaxGap = 0x8000;
+                uint64_t bestDist = kMaxGap + 1;
+                int bestValue = -1;
+                for (const UiTextReader::Item& item : items)
+                {
+                    if (item.recordAddr == label->recordAddr) continue;
+                    if (item.regionBase != label->regionBase) continue;
+
+                    const int value = parseNumber(item.text);
+                    if (value < 0) continue;
+
+                    const uint64_t dist = item.recordAddr > label->recordAddr
+                                              ? item.recordAddr - label->recordAddr
+                                              : label->recordAddr - item.recordAddr;
+                    if (dist < bestDist)
+                    {
+                        bestDist = dist;
+                        bestValue = value;
+                    }
+                }
+                if (bestValue < 0) return false;
+
+                Logger::log(QString("当前成绩内存读取: %1（标签=[%2]，相距=0x%3）")
+                                .arg(bestValue)
+                                .arg(label->text)
+                                .arg(bestDist, 0, 16));
+                out = bestValue;
+                return true;
+            };
+
+            int score = -1;
+            if (findScore(score)) return score;
+
+            // 记录缓存可能还停留在上一个界面：强制重扫一次再找
+            if (reader.refresh() && findScore(score)) return score;
+
+            Logger::log(QStringLiteral("当前成绩内存读取失败：未找到「当前成绩」或其数字记录"));
+            return -1;
+        }
+
+        // 解析 OCR 识别出的成绩文本：正常应为纯数字（如 "1908536"），
+        // 出现字母（如 "ZOA"）、小数点（如 "11255.16"）等一律视为异常，返回 -1
+        int parseScoreText(const QString& raw)
+        {
+            const QString text = raw.trimmed();
+            if (text.isEmpty()) return -1;
+            for (const QChar ch : text)
+            {
+                if (!ch.isDigit()) return -1;
+            }
+            bool ok = false;
+            const int value = text.toInt(&ok);
+            return ok ? value : -1;
+        }
+
+        // 获取当前成绩：优先 OCR 识别，识别为空或结果异常时回退内存读取。
+        // 返回 -1 表示 OCR 与内存读取均失败。
+        int getCurrentScore()
+        {
+            const QJsonArray scoreData = actions.ocrRecognizes(QRectF(0.0, 15.0, 30.4, 7.6),
+                                                               ocr::Enhance::Upscale | ocr::Enhance::AutoInvert |
+                                                               ocr::Enhance::Grayscale,
+                                                               kOcrScore);
+            if (scoreData.isEmpty())
+            {
+                Logger::log(QStringLiteral("当前成绩OCR未识别到数据，回退内存读取"));
+            } else
+            {
+                const QString text = scoreData[0].toObject()["text"].toString();
+                const int score = parseScoreText(text);
+                if (score >= 0)
+                {
+                    return score;
+                }
+                Logger::log(QString("当前成绩OCR识别异常: [%1]，回退内存读取").arg(text));
+            }
+
+            return getCurrentScoreFromMemory();
         }
     } // namespace
 
@@ -413,134 +562,150 @@ namespace scenarios
         // }
 
         //先换阵容和御魂
-        if (autoSwitchLineup)
-        {
-            if (actions.ocrRecognizesAndClick("式神录", 0.55, true, QRectF(86.0, 32.9, 14.0, 45.6), ocr::Enhance::Upscale).
-                        isEmpty())
-            {
-                Logger::log(QString("点击【式神录】失败"));
-                return false;
-            }
-
-            waitRandomWithEventProcessing(2500, 200);
-
-            //切换御魂流程
-            if (!utils::SoulPresetSwitcher::switchSoulPreset(schemeName, narrowConfig.leader.lineupName))
-            {
-                return false;
-            }
-        }
-
-        bool isAttack = false;
-        for (int i = 0; i < 99; ++i)
-        {
-            waitWithEventProcessing(3000);
-            QJsonArray isAttackData = actions.ocrRecognizes(QRectF(29.4, 0.0, 38.2, 14.1), ocr::Enhance::Upscale,
-                                                            kOcrScore);
-            for (int j = 0; j < isAttackData.size(); ++j)
-            {
-                QJsonObject item = isAttackData[i].toObject();
-                QString text = item["text"].toString();
-                if (text.contains("进攻中"))
-                {
-                    isAttack = true;
-                    break;
-                }
-            }
-
-            if (isAttack)
-            {
-                break;
-            }
-            else
-            {
-                Logger::log(QString("狭间暗域【集结中】..."));
-            }
-
-            if (i == 98)
-            {
-                Logger::log(QString("狭间暗域等待超时..."));
-                return false;
-            }
-        }
-        Logger::log(QString("狭间暗域【战斗开始】"));
-
-        if (actions.ocrRecognizesAndClick("战报", 0.55, true, QRectF(86.0, 32.9, 14.0, 45.6), ocr::Enhance::Upscale).
-                    isEmpty())
-        {
-            Logger::log(QString("点击【战报】失败"));
-            return false;
-        }
-
-        waitRandomWithEventProcessing(1500, 200);
-
-        // 按配置选中的区域顺序（4 选 2）取对应 ROI 点击
-        const QStringList& allRegions = narrowDomainAllRegions();
-        const QVector<QRectF>& areaRects = getAreaRectF();
-        const int regionCount = qMin(narrowConfig.regions.size(), kNarrowDomainRegionPickCount);
-
-        //TODO 注意此处无法判断区域是否已经被清除
-        //先打第一个区域的首领
-        const QString& regionName = narrowConfig.regions.at(0);
-        const int regionIndex = allRegions.indexOf(regionName);
-        if (regionIndex < 0 || regionIndex >= areaRects.size())
-        {
-            Logger::log(QStringLiteral("狭间暗域区域【%1】未找到对应ROI").arg(regionName));
-            return false;
-        }
-        Logger::log(QStringLiteral("狭间暗域点击区域【%1】").arg(regionName));
-        if (actions.clickInRoi(areaRects.at(regionIndex), kRandomClick).isEmpty())
-        {
-            Logger::log(QStringLiteral("点击区域【%1】失败").arg(regionName));
-            return false;
-        }
-
-        waitRandomWithEventProcessing(1500,200);
-
-        //TODO 注意此处无法判断目标是否已经被击败
-        //TODO 再点击首领图标...
-
-
-        if (actions.yoloRecognizesAndClick(0.60, false, "common-btn-yellow_confirm").isEmpty())
-        {
-            Logger::log(QString("无法识别到【确定】按钮"));
-            return false;
-        }
-
-        bool hasItArrived = false;
-        for (int i = 1; i <= 50 && TaskRunner::instance().isRunning(); ++i)
-        {
-            Logger::log(QString("正在移动到首领位置...(%1/50)").arg(i));
-            waitWithEventProcessing(2000);
-            //TODO 判断是否有战斗按钮...
-            // if (actions.ocrContainsText())
-            // {
-            //      //TODO 有则点击进入...
-            // }
-        }
-        if (!hasItArrived)
-        {
-            Logger::log(QString("超时未抵达到首领位置，狭间暗域任务结束"));
-        }
-
-        //判断是否进入战斗
-        bool isEngageInBattle = false;
-        for (int i = 0; i < 8 && TaskRunner::instance().isRunning(); ++i)
-        {
-            //先等1秒
-            waitWithEventProcessing(1000);
-            if (actions.yoloContainsLabels(0.45, {"common-exit-battle"}, false))
-            {
-                Logger::log(QString("已进入战斗场景"));
-                isEngageInBattle = true;
-                break;
-            }
-        }
-        if (!isEngageInBattle)
-        {
-            Logger::log(QString("等待进入战斗场景超时"));
-            return false;
-        }
+        // if (autoSwitchLineup)
+        // {
+        //     if (actions.ocrRecognizesAndClick("式神录", 0.55, true, QRectF(86.0, 32.9, 14.0, 45.6), ocr::Enhance::Upscale).
+        //                 isEmpty())
+        //     {
+        //         Logger::log(QString("点击【式神录】失败"));
+        //         return false;
+        //     }
+        //
+        //     waitRandomWithEventProcessing(2500, 200);
+        //
+        //     //切换御魂流程
+        //     if (!utils::SoulPresetSwitcher::switchSoulPreset(schemeName, narrowConfig.leader.lineupName))
+        //     {
+        //         return false;
+        //     }
+        // }
+        //
+        // bool isAttack = false;
+        // for (int i = 0; i < 99; ++i)
+        // {
+        //     waitWithEventProcessing(3000);
+        //     QJsonArray isAttackData = actions.ocrRecognizes(QRectF(29.4, 0.0, 38.2, 14.1), ocr::Enhance::Upscale,
+        //                                                     kOcrScore);
+        //     for (int j = 0; j < isAttackData.size(); ++j)
+        //     {
+        //         QJsonObject item = isAttackData[i].toObject();
+        //         QString text = item["text"].toString();
+        //         if (text.contains("进攻中"))
+        //         {
+        //             isAttack = true;
+        //             break;
+        //         }
+        //     }
+        //
+        //     if (isAttack)
+        //     {
+        //         break;
+        //     }
+        //     else
+        //     {
+        //         Logger::log(QString("狭间暗域【集结中】..."));
+        //     }
+        //
+        //     if (i == 98)
+        //     {
+        //         Logger::log(QString("狭间暗域等待超时..."));
+        //         return false;
+        //     }
+        // }
+        // Logger::log(QString("狭间暗域【战斗开始】"));
+        //
+        // if (actions.ocrRecognizesAndClick("战报", 0.55, true, QRectF(86.0, 32.9, 14.0, 45.6), ocr::Enhance::Upscale).
+        //             isEmpty())
+        // {
+        //     Logger::log(QString("点击【战报】失败"));
+        //     return false;
+        // }
+        //
+        // waitRandomWithEventProcessing(1500, 200);
+        //
+        // // 按配置选中的区域顺序（4 选 2）取对应 ROI 点击
+        // const QStringList& allRegions = narrowDomainAllRegions();
+        // const QVector<QRectF>& areaRects = getAreaRectF();
+        // const int regionCount = qMin(narrowConfig.regions.size(), kNarrowDomainRegionPickCount);
+        //
+        // //TODO 注意此处无法判断区域是否已经被清除
+        // //先打第一个区域的首领
+        // const QString& regionName = narrowConfig.regions.at(0);
+        // const int regionIndex = allRegions.indexOf(regionName);
+        // if (regionIndex < 0 || regionIndex >= areaRects.size())
+        // {
+        //     Logger::log(QStringLiteral("狭间暗域区域:【%1】未找到对应ROI").arg(regionName));
+        //     return false;
+        // }
+        // Logger::log(QStringLiteral("狭间暗域点击区域:【%1】").arg(regionName));
+        // if (actions.clickInRoi(areaRects.at(regionIndex), kRandomClick).isEmpty())
+        // {
+        //     Logger::log(QStringLiteral("点击区域:【%1】失败").arg(regionName));
+        //     return false;
+        // }
+        //
+        // waitRandomWithEventProcessing(1500, 200);
+        //
+        // //TODO 注意此处无法判断目标是否已经被击败
+        // const QRectF leaderRectF = getLeaderRectF().at(0);
+        // if (actions.clickInRoi(leaderRectF, kRandomClick).isEmpty())
+        // {
+        //     Logger::log(QStringLiteral("点击%1【首领】失败").arg(regionName));
+        //     return false;
+        // }
+        // waitRandomWithEventProcessing(1500, 200);
+        //
+        // //点击前往
+        // if (actions.opencvRecognizesAndClick(screenshotPath + "narrow-domain-goto.png", 0.65, true, true).isEmpty())
+        // {
+        //     Logger::log(QString("无法识别到【前往】按钮"));
+        //     return false;
+        // }
+        //
+        // waitRandomWithEventProcessing(1500, 200);
+        //
+        // if (actions.yoloRecognizesAndClick(0.60, false, "common-btn-yellow_confirm").isEmpty())
+        // {
+        //     Logger::log(QString("无法识别到【确定】按钮"));
+        //     // return false;
+        // }
+        //
+        // bool hasItArrived = false;
+        // for (int i = 1; i <= 20 && TaskRunner::instance().isRunning(); ++i)
+        // {
+        //     Logger::log(QString("正在移动到首领位置...(%1/20)").arg(i));
+        //     waitWithEventProcessing(2000);
+        //     if (!actions.opencvRecognizesAndClick(screenshotPath + "narrow-domain-challenge.png", 0.65, true, true).
+        //                  isEmpty())
+        //     {
+        //         Logger::log(QString("点击【挑战】按钮"));
+        //         hasItArrived = true;
+        //         break;
+        //     }
+        // }
+        // if (!hasItArrived)
+        // {
+        //     Logger::log(QString("超时未抵达到首领位置，狭间暗域任务结束"));
+        // }
+        //
+        // //判断是否进入战斗
+        // bool isEngageInBattle = false;
+        // for (int i = 0; i < 8 && TaskRunner::instance().isRunning(); ++i)
+        // {
+        //     //先等1秒
+        //     waitWithEventProcessing(1000);
+        //     if (actions.yoloContainsLabels(0.45, {"common-exit-battle"}, false))
+        //     {
+        //         Logger::log(QString("已进入战斗场景"));
+        //         isEngageInBattle = true;
+        //         break;
+        //     }
+        // }
+        // if (!isEngageInBattle)
+        // {
+        //     Logger::log(QString("等待进入战斗场景超时"));
+        //     return false;
+        // }
 
         //等待分数达到阈值主动退出
         // 档位数据单位万；tier 为 0 时取自定义数值，再除以战斗次数 2 与识别到的分数对比
@@ -548,17 +713,18 @@ namespace scenarios
         bool isQualified = false;
         for (int i = 0; i < 100 && TaskRunner::instance().isRunning(); ++i)
         {
-            //先等1秒
             waitWithEventProcessing(2000);
-            QJsonArray damageData = actions.ocrRecognizes(); //TODO 此处ocr识别不确定...
-            if (!damageData.isEmpty())
+            const int currentScore = getCurrentScore();
+            Logger::log(QString("当前分数：%1").arg(currentScore));
+            if (currentScore >= 0 && currentScore > leaderThreshold * 1000 / 2)
             {
-                QJsonObject item = damageData[i].toObject();
-                int num = item["text"].toInt();
-                if (num > leaderThreshold)
-                {
-                    break;
-                }
+                Logger::log(QString("准备退出战斗"));
+                waitRandomWithEventProcessing(1500, 200);
+
+                GameWindow::instance().postKey(VK_ESCAPE);
+                waitRandomWithEventProcessing(500, 100);
+                GameWindow::instance().postKey(VK_RETURN);
+                break;
             }
             Logger::log(QString("战斗中...(%1/100)").arg(i));
             if (i == 99)
@@ -573,7 +739,7 @@ namespace scenarios
 
         //TODO 退出战斗...
 
-        return false;
+        return true;
     }
 
     // 注册为系统方案：TaskRunner 按注册表调度（注册方式见 ScenarioRegistry.h）
