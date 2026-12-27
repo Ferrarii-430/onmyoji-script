@@ -33,6 +33,7 @@ namespace scenarios
     static thread_local bool isCaptain = false; //是否为队长
     static thread_local bool mitama_isCastingLocked = false; //阵容是否锁定
     static thread_local int roomVacancy = -1; //上一轮记录的队伍空位数量，-1表示首次执行、暂无参考数据
+    constexpr ClickExclude commonExclude{0.2, 0.2, 0.2, 0.2};
 
     // 重置跨轮次状态：阵容锁定标记只在单次任务运行内保持，
     // 任务结束/停止后重置，下次启动任务重新执行锁定流程
@@ -49,7 +50,8 @@ namespace scenarios
         QString screenshotPath = AppPaths::instance().screenshotPath();
         const QString configId = currentItem.id;
         const bool teamPlay = getSystemConfigValue(configId, "teamPlay", true).toBool(true);
-        Logger::log(QString("自动御魂运行配置: 组队模式=%1").arg(teamPlay));
+        const QString eventPropName = getSystemConfigValue(configId, "eventPropName", "").toString();
+        Logger::log(QString("自动御魂运行配置: 组队模式=%1 | 活动道具名称=%2 ").arg(teamPlay).arg(eventPropName));
         currentInterface = getCurrentInterface();
         Logger::log(QString("当前处于场景: %1").arg(currentInterface));
 
@@ -218,7 +220,7 @@ namespace scenarios
                     waitWithEventProcessing(500);
                 }
 
-                if (actions.yoloContainsLabels(0.50, {"common-exit-battle"}, false))
+                if (actions.yoloContainsLabels(0.50, {"common-exit-battle", "common-chat"}, false))
                 {
                     Logger::log(QString("已进入御魂战斗场景"));
                     enteredBattleScene = true;
@@ -277,16 +279,19 @@ namespace scenarios
             for (int i = 0; i < MAX_WAIT_NUM && TaskRunner::instance().isRunning(); ++i)
             {
                 Logger::log(QString("等待领取御魂奖励...(%1/%2)").arg(i+1).arg(MAX_WAIT_NUM));
-                //判断是否获取到超鬼王门票
-                if (!actions.ocrRecognizesAndClickAny(QStringList{"今日已获得裂变之眼：", "今日已获得裂变之眼", "今日已获得裂变之眼:"}, 0.65, true, QRectF(26.5, 42.4, 47.9, 23.1), ocr::Enhance::Upscale).isEmpty())
+                //判断是否获取专属素材碎片
+                if (!eventPropName.isEmpty())
                 {
-                    Logger::log(QString("领取超鬼王门票"));
-                    waitRandomWithEventProcessing(2000, 200);
+                    if (!actions.ocrRecognizesAndClickAny(QStringList{eventPropName}, 0.65, true, QRectF(26.5, 41.5, 47.9, 24.0), ocr::Enhance::Upscale).isEmpty())
+                    {
+                        Logger::log(QString("领取: %1").arg(eventPropName));
+                        waitRandomWithEventProcessing(2000, 200);
+                    }
                 }
 
                 if (actions.ocrContainsText("点击屏幕继续", 0.70, QRectF(36.3, 89.0, 27.5, 11.0), ocr::Enhance::Upscale))
                 {
-                    waitRandomWithEventProcessing(1500, 200);
+                    waitRandomWithEventProcessing(2000, 200);
 
                     //随机点击退出页面
                     QString savePathReceiveRewards;
@@ -383,7 +388,7 @@ namespace scenarios
                         // 优先扫描 turn-on-auto.png（开启自动入队），命中则点击并开启自动模式；
                         // 未命中再扫描 accept_invitation.png（单次接受邀请）。
                         // 只有 turn-on-auto.png 才会开启 autoSendRequestEnable。
-                        QString savePathAuto = actions.opencvRecognizesAndClick(screenshotPath + "turn-on-auto.png", 0.7, false, true);
+                        QString savePathAuto = actions.opencvRecognizesAndClick(screenshotPath + "turn-on-auto.png", 0.7, true, true, commonExclude);
                         if (!savePathAuto.isEmpty())
                         {
                             autoSendRequestEnable = true;

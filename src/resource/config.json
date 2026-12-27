@@ -73,7 +73,7 @@
     {
         "id": "C3A7D2E1-5F84-4B69-9C0A-NARROWDOMAIN",
         "name": "系统方案-狭间暗域",
-        "visible": true,
+        "visible": false,
         "type": "system",
         "tip": "狭间暗域系统方案，具体流程待补充。",
         "systemConfig": [
@@ -144,6 +144,14 @@
                 "control": "switch",
                 "value": true,
                 "tip": "开启后需两人组队。组队模式建议在 组队/战斗界面开启功能。"
+            },
+            {
+                "key": "eventPropName",
+                "label": "活动道具名称",
+                "control": "input",
+                "value": "专属素材碎片",
+                "placeholder": "输入活动道具名称",
+                "tip": "当前活动道具名称，比如超鬼王期间门票,素材等道具会阻碍退出领取奖励页面，为空跳过识别。"
             }
         ],
         "steps": [
