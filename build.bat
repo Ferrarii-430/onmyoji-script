@@ -1,25 +1,25 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul
 REM ============================================================
-REM  yys-script æž„å»ºä¸Žæ‰“åŒ…è„šæœ¬
-REM  ç”¨æ³•:
-REM     build.bat            ä½¿ç”¨å·²å­˜åœ¨çš„ CMake æž„å»ºç»“æžœè¿›è¡Œæ‰“åŒ…
-REM     build.bat build      å…ˆæ‰§è¡Œ CMake æž„å»ºï¼Œå†æ‰“åŒ…
-REM     build.bat clean      æ‰“åŒ…å‰æ¸…ç©º build\ è¾“å‡ºç›®å½•
+REM  yys-script ¹¹½¨Óë´ò°ü½Å±¾
+REM  ÓÃ·¨:
+REM     build.bat            Ê¹ÓÃÒÑ´æÔÚµÄ CMake ¹¹½¨½á¹û½øÐÐ´ò°ü
+REM     build.bat build      ÏÈÖ´ÐÐ CMake ¹¹½¨£¬ÔÙ´ò°ü
+REM     build.bat clean      ´ò°üÇ°Çå¿Õ build\ Êä³öÄ¿Â¼
 REM     build.bat build clean
-REM  æµç¨‹:
-REM     1) è‡ªåŠ¨å®šä½ Qt / MinGW / CMake å·¥å…·é“¾ï¼ˆä¼˜å…ˆä»Ž CMakeCache.txt è¯»å–ï¼‰
-REM     2) å¯é€‰ï¼šæ‰§è¡Œ CMake Release æž„å»º
-REM     3) åœ¨ç‹¬ç«‹æš‚å­˜ç›®å½• build\package ä¸­å…¨æ–°ç»„è£…å‘å¸ƒåŒ…
-REM        ï¼ˆæ¯æ¬¡åˆ é™¤é‡å»ºï¼Œæœç»ä¸Šæ¬¡æ‰“åŒ…/å·²åºŸå¼ƒæºæ–‡ä»¶çš„æ®‹ç•™æ··å…¥åŽ‹ç¼©åŒ…ï¼‰
-REM     4) å¤åˆ¶ä¸»ç¨‹åºå¹¶ strip å‰¥ç¦»è°ƒè¯•ç¬¦å·ï¼ˆä»…æ‰“åŒ…å‰¯æœ¬ï¼Œå¼€å‘ç›®å½•ä¿ç•™ç¬¦å·ï¼‰
-REM     5) windeployqt æ”¶é›† Qt è¿è¡Œæ—¶ä¾èµ–ï¼ˆæŒ‰éœ€ç²¾ç®€ï¼Œè¯¦è§æ­¥éª¤å†…æ³¨é‡Šï¼‰
-REM     6) å¤åˆ¶ onnxruntime.dllã€remote_capture_call.exeã€src\resource èµ„æºæ ‘
-REM     7) æ ¡éªŒå…³é”®æ–‡ä»¶å¹¶åŽ‹ç¼©ä¸º yys-script-[ç‰ˆæœ¬]-release.zip
+REM  Á÷³Ì:
+REM     1) ×Ô¶¯¶¨Î» Qt / MinGW / CMake ¹¤¾ßÁ´£¨ÓÅÏÈ´Ó CMakeCache.txt ¶ÁÈ¡£©
+REM     2) ¿ÉÑ¡£ºÖ´ÐÐ CMake Release ¹¹½¨
+REM     3) ÔÚ¶ÀÁ¢ÔÝ´æÄ¿Â¼ build\package ÖÐÈ«ÐÂ×é×°·¢²¼°ü
+REM        £¨Ã¿´ÎÉ¾³ýÖØ½¨£¬¶Å¾øÉÏ´Î´ò°ü/ÒÑ·ÏÆúÔ´ÎÄ¼þµÄ²ÐÁô»ìÈëÑ¹Ëõ°ü£©
+REM     4) ¸´ÖÆÖ÷³ÌÐò²¢ strip °þÀëµ÷ÊÔ·ûºÅ£¨½ö´ò°ü¸±±¾£¬¿ª·¢Ä¿Â¼±£Áô·ûºÅ£©
+REM     5) windeployqt ÊÕ¼¯ Qt ÔËÐÐÊ±ÒÀÀµ£¨°´Ðè¾«¼ò£¬Ïê¼û²½ÖèÄÚ×¢ÊÍ£©
+REM     6) ¸´ÖÆ onnxruntime.dll¡¢remote_capture_call.exe¡¢src\resource ×ÊÔ´Ê÷
+REM     7) Ð£Ñé¹Ø¼üÎÄ¼þ²¢Ñ¹ËõÎª yys-script-[°æ±¾]-release.zip
 REM ============================================================
 setlocal enabledelayedexpansion
 
-REM ---------- å‚æ•°è§£æž ----------
+REM ---------- ²ÎÊý½âÎö ----------
 set "DO_BUILD=0"
 set "DO_CLEAN=0"
 set "USE_TEMPLATE=0"
@@ -30,14 +30,14 @@ for %%A in (%*) do (
     ) else if /i "%%A"=="clean" (
         set "DO_CLEAN=1"
     ) else if /i "%%A"=="template" (
-        REM æ‰“åŒ…æ—¶ç”¨æºç æ¨¡æ¿çš„ config.jsonï¼ˆå‘å¸ƒç”¨ï¼‰ï¼Œé»˜è®¤æ‰“å½“å‰é…ç½®
+        REM ´ò°üÊ±ÓÃÔ´ÂëÄ£°åµÄ config.json£¨·¢²¼ÓÃ£©£¬Ä¬ÈÏ´òµ±Ç°ÅäÖÃ
         set "USE_TEMPLATE=1"
     ) else (
         set "VERSION=%%A"
     )
 )
 
-REM ---------- åŸºç¡€è·¯å¾„ ----------
+REM ---------- »ù´¡Â·¾¶ ----------
 set "ROOT=%~dp0"
 set "ROOT=%ROOT:~0,-1%"
 set "BUILD_DIR=%ROOT%\build"
@@ -45,7 +45,7 @@ set "BUILD_OUT=%BUILD_DIR%\package"
 set "SRC_RESOURCE=%ROOT%\src\resource"
 set "README=%ROOT%\README.md"
 
-REM ---------- ç‰ˆæœ¬å· ----------
+REM ---------- °æ±¾ºÅ ----------
 if "%VERSION%"=="" (
     if exist "%README%" (
         for /f "tokens=2 delims= " %%v in ('findstr /r /c:"^### v[0-9]" "%README%"') do (
@@ -56,12 +56,12 @@ if "%VERSION%"=="" (
 )
 :got_version
 if "%VERSION%"=="" (
-    echo [é”™è¯¯] æœªèƒ½ç¡®å®šç‰ˆæœ¬å·ï¼Œè¯·æ‰‹åŠ¨ä¼ å…¥ï¼Œä¾‹å¦‚ï¼šbuild.bat v1.5.2
+    echo [´íÎó] Î´ÄÜÈ·¶¨°æ±¾ºÅ£¬ÇëÊÖ¶¯´«Èë£¬ÀýÈç£ºbuild.bat v1.5.2
     exit /b 1
 )
-echo [ä¿¡æ¯] ç‰ˆæœ¬å·: %VERSION%
+echo [ÐÅÏ¢] °æ±¾ºÅ: %VERSION%
 
-REM ---------- å®šä½ CMake æž„å»ºç›®å½• ----------
+REM ---------- ¶¨Î» CMake ¹¹½¨Ä¿Â¼ ----------
 set "CMAKE_BUILD_DIR="
 for /d %%D in ("%ROOT%\cmake-build*") do (
     if exist "%%D\yys-script.exe" set "CMAKE_BUILD_DIR=%%D"
@@ -75,19 +75,19 @@ if not defined CMAKE_BUILD_DIR (
     set "CMAKE_BUILD_DIR=%ROOT%\cmake-build-release-qt_mingw"
 )
 
-REM ---------- ä»Ž CMakeCache.txt è¯»å–å·¥å…·é“¾è·¯å¾„ ----------
+REM ---------- ´Ó CMakeCache.txt ¶ÁÈ¡¹¤¾ßÁ´Â·¾¶ ----------
 set "QT_DIR="
 set "MINGW_DIR="
 set "CACHE=%CMAKE_BUILD_DIR%\CMakeCache.txt"
 if exist "%CACHE%" (
-    REM é€šè¿‡ Qt6_DIR åæŽ¨ Qt å®‰è£…æ ¹ç›®å½•ï¼Œä¾‹å¦‚ D:/QT/6.9.2/mingw_64/lib/cmake/Qt6
+    REM Í¨¹ý Qt6_DIR ·´ÍÆ Qt °²×°¸ùÄ¿Â¼£¬ÀýÈç D:/QT/6.9.2/mingw_64/lib/cmake/Qt6
     for /f "tokens=2 delims==" %%a in ('findstr /b /c:"Qt6_DIR:PATH=" "%CACHE%" 2^>nul') do (
         set "QT_CMAKE=%%~a"
         set "QT_CMAKE=!QT_CMAKE:/lib/cmake/Qt6=!"
         set "QT_CMAKE=!QT_CMAKE:\lib\cmake\Qt6=!"
         if exist "!QT_CMAKE!\bin\windeployqt.exe" set "QT_DIR=!QT_CMAKE!"
     )
-    REM é€šè¿‡ C++ ç¼–è¯‘å™¨è·¯å¾„åæŽ¨ MinGW æ ¹ç›®å½•
+    REM Í¨¹ý C++ ±àÒëÆ÷Â·¾¶·´ÍÆ MinGW ¸ùÄ¿Â¼
     for /f "tokens=2 delims==" %%a in ('findstr /b /c:"CMAKE_CXX_COMPILER:FILEPATH=" "%CACHE%" 2^>nul') do (
         set "CXX=%%~a"
         for %%b in ("!CXX!") do set "MINGW_DIR=%%~dpb.."
@@ -95,7 +95,7 @@ if exist "%CACHE%" (
     )
 )
 
-REM ---------- å›žé€€åˆ°é»˜è®¤å·¥å…·é“¾è·¯å¾„ ----------
+REM ---------- »ØÍËµ½Ä¬ÈÏ¹¤¾ßÁ´Â·¾¶ ----------
 if not defined QT_DIR (
     if exist "D:\QT\6.9.2\mingw_64\bin\windeployqt.exe" set "QT_DIR=D:\QT\6.9.2\mingw_64"
 )
@@ -104,21 +104,21 @@ if not defined MINGW_DIR (
 )
 
 if not defined QT_DIR (
-    echo [é”™è¯¯] æ— æ³•å®šä½ Qt å·¥å…·é“¾ï¼Œè¯·æ£€æŸ¥ Qt å®‰è£…è·¯å¾„æˆ–è®¾ç½® QT_DIR çŽ¯å¢ƒå˜é‡
+    echo [´íÎó] ÎÞ·¨¶¨Î» Qt ¹¤¾ßÁ´£¬Çë¼ì²é Qt °²×°Â·¾¶»òÉèÖÃ QT_DIR »·¾³±äÁ¿
     exit /b 1
 )
 if not exist "%QT_DIR%\bin\windeployqt.exe" (
-    echo [é”™è¯¯] æœªæ‰¾åˆ° windeployqt.exeï¼š%QT_DIR%\bin\windeployqt.exe
+    echo [´íÎó] Î´ÕÒµ½ windeployqt.exe£º%QT_DIR%\bin\windeployqt.exe
     exit /b 1
 )
-echo [ä¿¡æ¯] Qt ç›®å½•: %QT_DIR%
-echo [ä¿¡æ¯] MinGW ç›®å½•: %MINGW_DIR%
+echo [ÐÅÏ¢] Qt Ä¿Â¼: %QT_DIR%
+echo [ÐÅÏ¢] MinGW Ä¿Â¼: %MINGW_DIR%
 
 if not defined MINGW_DIR (
-    echo [è­¦å‘Š] æ— æ³•å®šä½ MinGW ç›®å½•ï¼Œå°†è·³è¿‡ exe ç¬¦å·å‰¥ç¦»
+    echo [¾¯¸æ] ÎÞ·¨¶¨Î» MinGW Ä¿Â¼£¬½«Ìø¹ý exe ·ûºÅ°þÀë
 )
 
-REM ---------- å®šä½ CMake å¯æ‰§è¡Œæ–‡ä»¶ ----------
+REM ---------- ¶¨Î» CMake ¿ÉÖ´ÐÐÎÄ¼þ ----------
 set "CMAKE_EXE="
 for %%P in (
     "D:\Qt\Tools\CMake_64\bin\cmake.exe"
@@ -135,183 +135,183 @@ if not defined CMAKE_EXE (
     if not errorlevel 1 set "CMAKE_EXE=cmake"
 )
 if not defined CMAKE_EXE (
-    echo [é”™è¯¯] æ— æ³•å®šä½ cmake.exeï¼Œè¯·å°†å…¶åŠ å…¥ PATH æˆ–å®‰è£… CMake
+    echo [´íÎó] ÎÞ·¨¶¨Î» cmake.exe£¬Çë½«Æä¼ÓÈë PATH »ò°²×° CMake
     exit /b 1
 )
-echo [ä¿¡æ¯] CMake: %CMAKE_EXE%
+echo [ÐÅÏ¢] CMake: %CMAKE_EXE%
 
-REM ---------- å¯é€‰ï¼šæ‰§è¡Œ CMake æž„å»º ----------
+REM ---------- ¿ÉÑ¡£ºÖ´ÐÐ CMake ¹¹½¨ ----------
 if "%DO_BUILD%"=="1" (
     echo.
-    echo [æž„å»º] å¼€å§‹ CMake Release æž„å»º...
+    echo [¹¹½¨] ¿ªÊ¼ CMake Release ¹¹½¨...
     if not exist "%CMAKE_BUILD_DIR%" mkdir "%CMAKE_BUILD_DIR%"
 
     "%CMAKE_EXE%" -S "%ROOT%" -B "%CMAKE_BUILD_DIR%" -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="%QT_DIR%"
     if errorlevel 1 (
-        echo [é”™è¯¯] CMake é…ç½®å¤±è´¥
+        echo [´íÎó] CMake ÅäÖÃÊ§°Ü
         exit /b 1
     )
 
     "%CMAKE_EXE%" --build "%CMAKE_BUILD_DIR%" --config Release --parallel
     if errorlevel 1 (
-        echo [é”™è¯¯] CMake æž„å»ºå¤±è´¥
+        echo [´íÎó] CMake ¹¹½¨Ê§°Ü
         exit /b 1
     )
-    echo [æž„å»º] å®Œæˆ
+    echo [¹¹½¨] Íê³É
 ) else (
     if not exist "%CMAKE_BUILD_DIR%\yys-script.exe" (
-        echo [é”™è¯¯] æœªæ‰¾åˆ°æž„å»ºäº§ç‰© %CMAKE_BUILD_DIR%\yys-script.exe
-        echo [æç¤º] å¯è¿è¡Œ  build.bat build  å…ˆæ‰§è¡Œæž„å»º
+        echo [´íÎó] Î´ÕÒµ½¹¹½¨²úÎï %CMAKE_BUILD_DIR%\yys-script.exe
+        echo [ÌáÊ¾] ¿ÉÔËÐÐ  build.bat build  ÏÈÖ´ÐÐ¹¹½¨
         exit /b 1
     )
 )
 
-echo [ä¿¡æ¯] æž„å»ºç›®å½•: %CMAKE_BUILD_DIR%
+echo [ÐÅÏ¢] ¹¹½¨Ä¿Â¼: %CMAKE_BUILD_DIR%
 
-REM ---------- å‡†å¤‡æ‰“åŒ…æš‚å­˜ç›®å½• ----------
+REM ---------- ×¼±¸´ò°üÔÝ´æÄ¿Â¼ ----------
 if "%DO_CLEAN%"=="1" (
-    echo [ä¿¡æ¯] æ¸…ç©ºæ—§æ‰“åŒ…ç›®å½•: %BUILD_DIR%
+    echo [ÐÅÏ¢] Çå¿Õ¾É´ò°üÄ¿Â¼: %BUILD_DIR%
     if exist "%BUILD_DIR%" rmdir /s /q "%BUILD_DIR%"
 )
-REM æš‚å­˜ç›®å½•æ¯æ¬¡åˆ é™¤é‡å»ºï¼šä¿è¯åŽ‹ç¼©åŒ…å†…å®¹ä¸Žå½“å‰æºç›®å½•ä¸¥æ ¼ä¸€è‡´ã€‚
-REM æ—§æ–¹æ¡ˆç›´æŽ¥åœ¨ build\ é‡Œå¢žé‡ xcopyï¼Œä¸æ¸…ç†å·²åˆ é™¤çš„æºæ–‡ä»¶ï¼Œæ›¾æŠŠåºŸå¼ƒçš„
-REM v3 OCR æ¨¡åž‹ã€è¯¯æ‰§è¡Œ cmake äº§ç”Ÿçš„ CMakeFiles\ ç­‰ä¸€å¹¶æ‰“è¿›åŽ‹ç¼©åŒ…ã€‚
+REM ÔÝ´æÄ¿Â¼Ã¿´ÎÉ¾³ýÖØ½¨£º±£Ö¤Ñ¹Ëõ°üÄÚÈÝÓëµ±Ç°Ô´Ä¿Â¼ÑÏ¸ñÒ»ÖÂ¡£
+REM ¾É·½°¸Ö±½ÓÔÚ build\ ÀïÔöÁ¿ xcopy£¬²»ÇåÀíÒÑÉ¾³ýµÄÔ´ÎÄ¼þ£¬Ôø°Ñ·ÏÆúµÄ
+REM v3 OCR Ä£ÐÍ¡¢ÎóÖ´ÐÐ cmake ²úÉúµÄ CMakeFiles\ µÈÒ»²¢´ò½øÑ¹Ëõ°ü¡£
 if exist "%BUILD_OUT%" rmdir /s /q "%BUILD_OUT%"
 mkdir "%BUILD_OUT%" >nul 2>nul
 
-REM ---------- 1. å¤åˆ¶ä¸»ç¨‹åºå¹¶å‰¥ç¦»è°ƒè¯•ç¬¦å· ----------
-echo [æ­¥éª¤ 1/7] å¤åˆ¶ä¸»ç¨‹åº yys-script.exe
+REM ---------- 1. ¸´ÖÆÖ÷³ÌÐò²¢°þÀëµ÷ÊÔ·ûºÅ ----------
+echo [²½Öè 1/7] ¸´ÖÆÖ÷³ÌÐò yys-script.exe
 copy /y "%CMAKE_BUILD_DIR%\yys-script.exe" "%BUILD_OUT%\yys-script.exe" >nul
-if errorlevel 1 ( echo [é”™è¯¯] å¤åˆ¶ yys-script.exe å¤±è´¥ & exit /b 1 )
+if errorlevel 1 ( echo [´íÎó] ¸´ÖÆ yys-script.exe Ê§°Ü & exit /b 1 )
 
-REM vcpkg é™æ€é“¾æŽ¥çš„ OpenCV ä½¿ Release exe å†…åµŒçº¦ 25MB DWARF è°ƒè¯•ç¬¦å·ï¼Œ
-REM ä»…å¯¹æ‰“åŒ…å‰¯æœ¬ stripï¼ˆ37MB é™è‡³ 12MBï¼‰ï¼›å¼€å‘æž„å»ºç›®å½•ä¸­çš„ exe ä¿ç•™ç¬¦å·ä¾¿äºŽè°ƒè¯•ã€‚
+REM vcpkg ¾²Ì¬Á´½ÓµÄ OpenCV Ê¹ Release exe ÄÚÇ¶Ô¼ 25MB DWARF µ÷ÊÔ·ûºÅ£¬
+REM ½ö¶Ô´ò°ü¸±±¾ strip£¨37MB ½µÖÁ 12MB£©£»¿ª·¢¹¹½¨Ä¿Â¼ÖÐµÄ exe ±£Áô·ûºÅ±ãÓÚµ÷ÊÔ¡£
 if defined MINGW_DIR (
     if exist "%MINGW_DIR%\bin\strip.exe" (
-        echo [ä¿¡æ¯] strip å‰¥ç¦»è°ƒè¯•ç¬¦å·: yys-script.exe
+        echo [ÐÅÏ¢] strip °þÀëµ÷ÊÔ·ûºÅ: yys-script.exe
         "%MINGW_DIR%\bin\strip.exe" --strip-all "%BUILD_OUT%\yys-script.exe"
-        if errorlevel 1 ( echo [é”™è¯¯] strip yys-script.exe å¤±è´¥ & exit /b 1 )
+        if errorlevel 1 ( echo [´íÎó] strip yys-script.exe Ê§°Ü & exit /b 1 )
     ) else (
-        echo [è­¦å‘Š] æœªæ‰¾åˆ° %MINGW_DIR%\bin\strip.exeï¼Œè·³è¿‡ç¬¦å·å‰¥ç¦»ï¼ŒåŒ…ä½“ç§¯ä¼šåå¤§
+        echo [¾¯¸æ] Î´ÕÒµ½ %MINGW_DIR%\bin\strip.exe£¬Ìø¹ý·ûºÅ°þÀë£¬°üÌå»ý»áÆ«´ó
     )
 )
 
-REM ---------- 2. ä½¿ç”¨ windeployqt æ”¶é›† Qt ä¾èµ– ----------
-echo [æ­¥éª¤ 2/7] ä½¿ç”¨ windeployqt æ”¶é›† Qt è¿è¡Œæ—¶ä¾èµ–
+REM ---------- 2. Ê¹ÓÃ windeployqt ÊÕ¼¯ Qt ÒÀÀµ ----------
+echo [²½Öè 2/7] Ê¹ÓÃ windeployqt ÊÕ¼¯ Qt ÔËÐÐÊ±ÒÀÀµ
 set "WINDEPLOYQT=%QT_DIR%\bin\windeployqt.exe"
-REM ç²¾ç®€å‚æ•°ï¼ˆæœ¬ç¨‹åºä¸ºçº¯ Widgets åº”ç”¨ï¼Œæœªä½¿ç”¨ QOpenGLWidget / QtQuick / SVGï¼‰:
-REM   --no-opengl-sw                  ä¸éƒ¨ç½²è½¯ä»¶æ¸²æŸ“å™¨ opengl32sw.dllï¼ˆçº¦ 20MBï¼‰ï¼Œ
-REM                                   ä»…æ—  GPU çš„æœºå™¨éœ€è¦ï¼›ç›®æ ‡æœºå™¨è¦è¿è¡Œæ¸¸æˆï¼Œå¿…æœ‰ GPU
-REM   --no-system-d3d-compiler        ä¸éƒ¨ç½² D3Dcompiler_47.dllï¼ˆçº¦ 4MBï¼‰ï¼Œä»… Qt Quick/RHI ç€è‰²å™¨ç¼–è¯‘éœ€è¦
-REM   --exclude-plugins qsvg,qsvgicon ä¸éƒ¨ç½² SVG æ’ä»¶åŠ Qt6Svg.dllï¼ˆç¨‹åºæ— ä»»ä½• SVG èµ„æºï¼‰
-REM   --skip-plugin-types generic     ä¸éƒ¨ç½²è§¦æ‘¸å±æ’ä»¶ qtuiotouchplugin.dll
+REM ¾«¼ò²ÎÊý£¨±¾³ÌÐòÎª´¿ Widgets Ó¦ÓÃ£¬Î´Ê¹ÓÃ QOpenGLWidget / QtQuick / SVG£©:
+REM   --no-opengl-sw                  ²»²¿ÊðÈí¼þäÖÈ¾Æ÷ opengl32sw.dll£¨Ô¼ 20MB£©£¬
+REM                                   ½öÎÞ GPU µÄ»úÆ÷ÐèÒª£»Ä¿±ê»úÆ÷ÒªÔËÐÐÓÎÏ·£¬±ØÓÐ GPU
+REM   --no-system-d3d-compiler        ²»²¿Êð D3Dcompiler_47.dll£¨Ô¼ 4MB£©£¬½ö Qt Quick/RHI ×ÅÉ«Æ÷±àÒëÐèÒª
+REM   --exclude-plugins qsvg,qsvgicon ²»²¿Êð SVG ²å¼þ¼° Qt6Svg.dll£¨³ÌÐòÎÞÈÎºÎ SVG ×ÊÔ´£©
+REM   --skip-plugin-types generic     ²»²¿Êð´¥ÃþÆÁ²å¼þ qtuiotouchplugin.dll
 "%WINDEPLOYQT%" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --exclude-plugins qsvg,qsvgicon --skip-plugin-types generic --dir "%BUILD_OUT%" "%BUILD_OUT%\yys-script.exe"
 if errorlevel 1 (
-    echo [é”™è¯¯] windeployqt æ‰§è¡Œå¤±è´¥
+    echo [´íÎó] windeployqt Ö´ÐÐÊ§°Ü
     exit /b 1
 )
 
-REM --- TLS åŽç«¯æ’ä»¶å…œåº•ï¼šQt6::Network è®¿é—® https å¿…é¡»åŠ è½½è‡³å°‘ä¸€ä¸ª TLS åŽç«¯æ’ä»¶ ---
-REM Qt 6.7+ çš„ windeployqt å°†æ’ä»¶éƒ¨ç½²åˆ° exe åŒçº§çš„æ‰å¹³å­ç›®å½•ï¼ˆtls\ ç­‰ï¼‰ï¼Œ
-REM æ­£å¸¸ä¼šéš Qt6Network.dll ä¸€èµ·éƒ¨ç½² tls\qschannelbackend.dllï¼›
-REM ä¸ªåˆ«å‚æ•°ç»„åˆä¸‹å¯èƒ½æ¼æŽ‰ï¼Œè¿™é‡Œæ˜¾å¼è¡¥ä¸€æ¬¡ï¼Œé¿å… "No functional TLS backend was found"ã€‚
+REM --- TLS ºó¶Ë²å¼þ¶µµ×£ºQt6::Network ·ÃÎÊ https ±ØÐë¼ÓÔØÖÁÉÙÒ»¸ö TLS ºó¶Ë²å¼þ ---
+REM Qt 6.7+ µÄ windeployqt ½«²å¼þ²¿Êðµ½ exe Í¬¼¶µÄ±âÆ½×ÓÄ¿Â¼£¨tls\ µÈ£©£¬
+REM Õý³£»áËæ Qt6Network.dll Ò»Æð²¿Êð tls\qschannelbackend.dll£»
+REM ¸ö±ð²ÎÊý×éºÏÏÂ¿ÉÄÜÂ©µô£¬ÕâÀïÏÔÊ½²¹Ò»´Î£¬±ÜÃâ "No functional TLS backend was found"¡£
 if not exist "%BUILD_OUT%\tls\qschannelbackend.dll" (
     if exist "%QT_DIR%\plugins\tls\qschannelbackend.dll" (
         copy /y "%QT_DIR%\plugins\tls\qschannelbackend.dll" "%BUILD_OUT%\tls\qschannelbackend.dll" >nul
-        if errorlevel 1 ( echo [é”™è¯¯] å¤åˆ¶ qschannelbackend.dll å¤±è´¥ & exit /b 1 )
-        echo [ä¿¡æ¯] å·²è¡¥å¤åˆ¶ TLS æ’ä»¶: tls\qschannelbackend.dll
+        if errorlevel 1 ( echo [´íÎó] ¸´ÖÆ qschannelbackend.dll Ê§°Ü & exit /b 1 )
+        echo [ÐÅÏ¢] ÒÑ²¹¸´ÖÆ TLS ²å¼þ: tls\qschannelbackend.dll
     ) else (
-        echo [è­¦å‘Š] æœªæ‰¾åˆ° qschannelbackend.dllï¼ŒHTTPS è¯·æ±‚å°†å¤±è´¥
+        echo [¾¯¸æ] Î´ÕÒµ½ qschannelbackend.dll£¬HTTPS ÇëÇó½«Ê§°Ü
     )
 )
 
-REM --- MinGW è¿è¡Œæ—¶ DLL å…œåº• ---
-REM windeployqt ä¼šè‡ªåŠ¨ä»Ž Qt å®‰è£…ç›®å½• bin\ éƒ¨ç½² libgcc_s_seh-1 / libstdc++-6 / libwinpthread-1ï¼Œ
-REM æ­¤å¤„ä»…åœ¨ç¼ºå¤±æ—¶ä»Žç¼–è¯‘å™¨ç›®å½•å…œåº•è¡¥é½ï¼Œä¸å†æ— æ¡ä»¶è¦†ç›–å¤åˆ¶ã€‚
+REM --- MinGW ÔËÐÐÊ± DLL ¶µµ× ---
+REM windeployqt »á×Ô¶¯´Ó Qt °²×°Ä¿Â¼ bin\ ²¿Êð libgcc_s_seh-1 / libstdc++-6 / libwinpthread-1£¬
+REM ´Ë´¦½öÔÚÈ±Ê§Ê±´Ó±àÒëÆ÷Ä¿Â¼¶µµ×²¹Æë£¬²»ÔÙÎÞÌõ¼þ¸²¸Ç¸´ÖÆ¡£
 if defined MINGW_DIR (
     for %%F in (libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll) do (
         if not exist "%BUILD_OUT%\%%F" (
             if exist "%MINGW_DIR%\bin\%%F" (
                 copy /y "%MINGW_DIR%\bin\%%F" "%BUILD_OUT%\%%F" >nul
-                echo [ä¿¡æ¯] å·²è¡¥å¤åˆ¶ MinGW è¿è¡Œæ—¶ DLL: %%F
+                echo [ÐÅÏ¢] ÒÑ²¹¸´ÖÆ MinGW ÔËÐÐÊ± DLL: %%F
             )
         )
     )
 )
 
-REM ---------- VC++ è¿è¡Œåº“å…œåº• ----------
-REM onnxruntime.dll æ˜¯ MSVC ç¼–è¯‘çš„ï¼Œä¾èµ– VC++ 2015-2022 x64 è¿è¡Œåº“ï¼›
-REM ç›®æ ‡æœºå™¨æœªå®‰è£… vc_redist æ—¶ç¨‹åºå¯åŠ¨å³æŠ¥ 0xc0000142 (STATUS_DLL_INIT_FAILED)ã€‚
-REM ä»Žç¼–è¯‘æœº System32 å¤åˆ¶åˆ°åº”ç”¨ç›®å½•ï¼ˆä»…ç¼ºå¤±æ—¶è¡¥é½ï¼‰ï¼ŒWindows ä¼˜å…ˆåŠ è½½ exe åŒçº§å‰¯æœ¬ã€‚
+REM ---------- VC++ ÔËÐÐ¿â¶µµ× ----------
+REM onnxruntime.dll ÊÇ MSVC ±àÒëµÄ£¬ÒÀÀµ VC++ 2015-2022 x64 ÔËÐÐ¿â£»
+REM Ä¿±ê»úÆ÷Î´°²×° vc_redist Ê±³ÌÐòÆô¶¯¼´±¨ 0xc0000142 (STATUS_DLL_INIT_FAILED)¡£
+REM ´Ó±àÒë»ú System32 ¸´ÖÆµ½Ó¦ÓÃÄ¿Â¼£¨½öÈ±Ê§Ê±²¹Æë£©£¬Windows ÓÅÏÈ¼ÓÔØ exe Í¬¼¶¸±±¾¡£
 for %%F in (msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll) do (
     if not exist "%BUILD_OUT%\%%F" (
         if exist "%windir%\System32\%%F" (
             copy /y "%windir%\System32\%%F" "%BUILD_OUT%\%%F" >nul
-            echo [ä¿¡æ¯] å·²è¡¥å¤åˆ¶ VC++ è¿è¡Œåº“: %%F
+            echo [ÐÅÏ¢] ÒÑ²¹¸´ÖÆ VC++ ÔËÐÐ¿â: %%F
         ) else (
-            echo [è­¦å‘Š] ç¼–è¯‘æœºç¼ºå°‘ %windir%\System32\%%Fï¼Œç›®æ ‡æœºå™¨éœ€è‡ªè¡Œå®‰è£… VC++ 2015-2022 x64 è¿è¡Œåº“
+            echo [¾¯¸æ] ±àÒë»úÈ±ÉÙ %windir%\System32\%%F£¬Ä¿±ê»úÆ÷Ðè×ÔÐÐ°²×° VC++ 2015-2022 x64 ÔËÐÐ¿â
         )
     )
 )
 
-REM ---------- 3. å¤åˆ¶ onnxruntime.dll ----------
-echo [æ­¥éª¤ 3/7] å¤åˆ¶ onnxruntime.dll
+REM ---------- 3. ¸´ÖÆ onnxruntime.dll ----------
+echo [²½Öè 3/7] ¸´ÖÆ onnxruntime.dll
 if exist "%CMAKE_BUILD_DIR%\onnxruntime.dll" (
     copy /y "%CMAKE_BUILD_DIR%\onnxruntime.dll" "%BUILD_OUT%\onnxruntime.dll" >nul
-    if errorlevel 1 ( echo [é”™è¯¯] å¤åˆ¶ onnxruntime.dll å¤±è´¥ & exit /b 1 )
+    if errorlevel 1 ( echo [´íÎó] ¸´ÖÆ onnxruntime.dll Ê§°Ü & exit /b 1 )
 ) else if exist "%ROOT%\src\lib\onnxruntime.dll" (
     copy /y "%ROOT%\src\lib\onnxruntime.dll" "%BUILD_OUT%\onnxruntime.dll" >nul
-    if errorlevel 1 ( echo [é”™è¯¯] å¤åˆ¶ onnxruntime.dll å¤±è´¥ & exit /b 1 )
+    if errorlevel 1 ( echo [´íÎó] ¸´ÖÆ onnxruntime.dll Ê§°Ü & exit /b 1 )
 ) else (
-    echo [è­¦å‘Š] æœªæ‰¾åˆ° onnxruntime.dll
+    echo [¾¯¸æ] Î´ÕÒµ½ onnxruntime.dll
 )
 
-REM ---------- 4. å¤åˆ¶ remote_capture_call.exe ----------
-echo [æ­¥éª¤ 4/7] å¤åˆ¶ remote_capture_call.exe
+REM ---------- 4. ¸´ÖÆ remote_capture_call.exe ----------
+echo [²½Öè 4/7] ¸´ÖÆ remote_capture_call.exe
 if exist "%CMAKE_BUILD_DIR%\remote_capture_call.exe" (
     copy /y "%CMAKE_BUILD_DIR%\remote_capture_call.exe" "%BUILD_OUT%\remote_capture_call.exe" >nul
-    if errorlevel 1 ( echo [é”™è¯¯] å¤åˆ¶ remote_capture_call.exe å¤±è´¥ & exit /b 1 )
+    if errorlevel 1 ( echo [´íÎó] ¸´ÖÆ remote_capture_call.exe Ê§°Ü & exit /b 1 )
 ) else if exist "%ROOT%\src\injection\remote_capture_call.exe" (
     copy /y "%ROOT%\src\injection\remote_capture_call.exe" "%BUILD_OUT%\remote_capture_call.exe" >nul
-    if errorlevel 1 ( echo [é”™è¯¯] å¤åˆ¶ remote_capture_call.exe å¤±è´¥ & exit /b 1 )
+    if errorlevel 1 ( echo [´íÎó] ¸´ÖÆ remote_capture_call.exe Ê§°Ü & exit /b 1 )
 ) else (
-    echo [è­¦å‘Š] æœªæ‰¾åˆ° remote_capture_call.exe
+    echo [¾¯¸æ] Î´ÕÒµ½ remote_capture_call.exe
 )
 
-REM ---------- 5. å¤åˆ¶ src\resource èµ„æºæ ‘ ----------
-echo [æ­¥éª¤ 5/7] å¤åˆ¶ src\resource èµ„æºæ ‘
-REM æš‚å­˜ç›®å½•æ˜¯å…¨æ–°ç»„è£…çš„ï¼Œæ— éœ€å†æ¸…ç†æ—§æ–‡ä»¶ï¼Œç›´æŽ¥å®Œæ•´å¤åˆ¶
+REM ---------- 5. ¸´ÖÆ src\resource ×ÊÔ´Ê÷ ----------
+echo [²½Öè 5/7] ¸´ÖÆ src\resource ×ÊÔ´Ê÷
+REM ÔÝ´æÄ¿Â¼ÊÇÈ«ÐÂ×é×°µÄ£¬ÎÞÐèÔÙÇåÀí¾ÉÎÄ¼þ£¬Ö±½ÓÍêÕû¸´ÖÆ
 xcopy "%SRC_RESOURCE%\*" "%BUILD_OUT%\src\resource\" /y /i /e >nul
-if errorlevel 1 ( echo [é”™è¯¯] å¤åˆ¶ src\resource å¤±è´¥ & exit /b 1 )
-REM å‰”é™¤å¼€å‘æœŸæ–‡ä»¶ï¼ˆæºç é›¶å¼•ç”¨ï¼Œä¸å±žäºŽè¿è¡Œæ—¶èµ„äº§ï¼‰:
-REM   example_cofing.json â€”â€” config.json çš„å¼€å‘æ ·ä¾‹ï¼Œæ— ä»»ä½•ä»£ç /æ–‡æ¡£å¼•ç”¨
-REM   log\dx11_log.txt    â€”â€” ç©ºå ä½æ—¥å¿—ï¼Œè¿è¡Œæ—¶ç”±æ³¨å…¥å™¨å†™å…¥ï¼Œç›®å½•ä¼šè‡ªåŠ¨åˆ›å»º
+if errorlevel 1 ( echo [´íÎó] ¸´ÖÆ src\resource Ê§°Ü & exit /b 1 )
+REM ÌÞ³ý¿ª·¢ÆÚÎÄ¼þ£¨Ô´ÂëÁãÒýÓÃ£¬²»ÊôÓÚÔËÐÐÊ±×Ê²ú£©:
+REM   example_cofing.json ¡ª¡ª config.json µÄ¿ª·¢ÑùÀý£¬ÎÞÈÎºÎ´úÂë/ÎÄµµÒýÓÃ
+REM   log\dx11_log.txt    ¡ª¡ª ¿ÕÕ¼Î»ÈÕÖ¾£¬ÔËÐÐÊ±ÓÉ×¢ÈëÆ÷Ð´Èë£¬Ä¿Â¼»á×Ô¶¯´´½¨
 if exist "%BUILD_OUT%\src\resource\example_cofing.json" del /f /q "%BUILD_OUT%\src\resource\example_cofing.json" >nul 2>nul
 if exist "%BUILD_OUT%\src\resource\log\dx11_log.txt" del /f /q "%BUILD_OUT%\src\resource\log\dx11_log.txt" >nul 2>nul
 if exist "%BUILD_OUT%\src\resource\log\app_log.txt" del /f /q "%BUILD_OUT%\src\resource\log\app_log.txt" >nul 2>nul
 if exist "%BUILD_OUT%\src\resource\log\app_log.1.txt" del /f /q "%BUILD_OUT%\src\resource\log\app_log.1.txt" >nul 2>nul
 if exist "%BUILD_OUT%\src\resource\log\app_log.2.txt" del /f /q "%BUILD_OUT%\src\resource\log\app_log.2.txt" >nul 2>nul
-REM config.json ç‰¹æ®Šå¤„ç†ï¼šxcopy å¸¦è¿‡åŽ»çš„æ˜¯æºç æ¨¡æ¿ï¼Œéœ€è¦æŒ‰æ‰“åŒ…ç”¨é€”è¦†ç›–
-REM   é»˜è®¤ â€”â€” ç”¨æž„å»ºç›®å½•é‡Œçš„å½“å‰é…ç½®ï¼ˆç”¨æˆ·è°ƒå¥½çš„é˜Ÿåˆ—/æ¨¡å¼ä¸€èµ·è¿›åŒ…ï¼‰
-REM   template â€”â€” ä¿ç•™æ¨¡æ¿ï¼ˆå¯¹å¤–å‘å¸ƒï¼Œä¸å¸¦ä¸ªäººé…ç½®ï¼‰
+REM config.json ÌØÊâ´¦Àí£ºxcopy ´ø¹ýÈ¥µÄÊÇÔ´ÂëÄ£°å£¬ÐèÒª°´´ò°üÓÃÍ¾¸²¸Ç
+REM   Ä¬ÈÏ ¡ª¡ª ÓÃ¹¹½¨Ä¿Â¼ÀïµÄµ±Ç°ÅäÖÃ£¨ÓÃ»§µ÷ºÃµÄ¶ÓÁÐ/Ä£Ê½Ò»Æð½ø°ü£©
+REM   template ¡ª¡ª ±£ÁôÄ£°å£¨¶ÔÍâ·¢²¼£¬²»´ø¸öÈËÅäÖÃ£©
 if "%USE_TEMPLATE%"=="0" (
     if exist "%CMAKE_BUILD_DIR%\src\resource\config.json" (
         copy /y "%CMAKE_BUILD_DIR%\src\resource\config.json" "%BUILD_OUT%\src\resource\config.json" >nul
-        if errorlevel 1 ( echo [é”™è¯¯] å¤åˆ¶ config.json å¤±è´¥ & exit /b 1 )
-        echo [ä¿¡æ¯] å·²ç”¨å½“å‰é…ç½®è¦†ç›–æ¨¡æ¿: src\resource\config.json
+        if errorlevel 1 ( echo [´íÎó] ¸´ÖÆ config.json Ê§°Ü & exit /b 1 )
+        echo [ÐÅÏ¢] ÒÑÓÃµ±Ç°ÅäÖÃ¸²¸ÇÄ£°å: src\resource\config.json
     ) else (
-        echo [è­¦å‘Š] æž„å»ºç›®å½•æ²¡æœ‰ config.jsonï¼ŒåŒ…å†…å°†ä½¿ç”¨æºç æ¨¡æ¿
+        echo [¾¯¸æ] ¹¹½¨Ä¿Â¼Ã»ÓÐ config.json£¬°üÄÚ½«Ê¹ÓÃÔ´ÂëÄ£°å
     )
 ) else (
-    echo [ä¿¡æ¯] æŒ‰ template æ¨¡å¼æ‰“åŒ…ï¼šä½¿ç”¨æºç æ¨¡æ¿ config.json
+    echo [ÐÅÏ¢] °´ template Ä£Ê½´ò°ü£ºÊ¹ÓÃÔ´ÂëÄ£°å config.json
 )
 
-REM ç¡®ä¿è¿è¡Œæ—¶å¯å†™ç›®å½•å­˜åœ¨
+REM È·±£ÔËÐÐÊ±¿ÉÐ´Ä¿Â¼´æÔÚ
 if not exist "%BUILD_OUT%\src\resource\thumbnail" mkdir "%BUILD_OUT%\src\resource\thumbnail"
 if not exist "%BUILD_OUT%\src\resource\log" mkdir "%BUILD_OUT%\src\resource\log"
 
-REM ---------- 6. æ ¡éªŒå…³é”®æ–‡ä»¶ ----------
-echo [æ­¥éª¤ 6/7] æ ¡éªŒå…³é”®æ–‡ä»¶
+REM ---------- 6. Ð£Ñé¹Ø¼üÎÄ¼þ ----------
+echo [²½Öè 6/7] Ð£Ñé¹Ø¼üÎÄ¼þ
 set "MISSING=0"
 for %%F in (
     "yys-script.exe"
@@ -343,28 +343,28 @@ for %%F in (
     "src\resource\PaddleOCR\ppocrv6_dict.txt"
 ) do (
     if not exist "%BUILD_OUT%\%%~F" (
-        echo [æ ¡éªŒå¤±è´¥] ç¼ºå¤±: %%~F
+        echo [Ð£ÑéÊ§°Ü] È±Ê§: %%~F
         set "MISSING=1"
     )
 )
 if "%MISSING%"=="1" (
-    echo [é”™è¯¯] å…³é”®æ–‡ä»¶ç¼ºå¤±ï¼Œæ‰“åŒ…ç»“æžœå¯èƒ½æ— æ³•æ­£å¸¸è¿è¡Œ
+    echo [´íÎó] ¹Ø¼üÎÄ¼þÈ±Ê§£¬´ò°ü½á¹û¿ÉÄÜÎÞ·¨Õý³£ÔËÐÐ
     exit /b 1
 )
-echo [æ ¡éªŒé€šè¿‡] å…³é”®æ–‡ä»¶é½å…¨
+echo [Ð£ÑéÍ¨¹ý] ¹Ø¼üÎÄ¼þÆëÈ«
 
-REM ---------- 7. åŽ‹ç¼© ----------
-echo [æ­¥éª¤ 7/7] åŽ‹ç¼©å‘å¸ƒåŒ…
+REM ---------- 7. Ñ¹Ëõ ----------
+echo [²½Öè 7/7] Ñ¹Ëõ·¢²¼°ü
 set "ZIP=%ROOT%\yys-script-%VERSION%-release.zip"
-echo [ä¿¡æ¯] ç”Ÿæˆ %ZIP%
+echo [ÐÅÏ¢] Éú³É %ZIP%
 if exist "%ZIP%" del /f /q "%ZIP%"
 powershell -NoProfile -Command "Compress-Archive -Path '%BUILD_OUT%\*' -DestinationPath '%ZIP%' -Force"
-if errorlevel 1 ( echo [é”™è¯¯] åŽ‹ç¼©å¤±è´¥ & exit /b 1 )
+if errorlevel 1 ( echo [´íÎó] Ñ¹ËõÊ§°Ü & exit /b 1 )
 
 for %%S in ("%ZIP%") do set "ZIP_SIZE=%%~zS"
 set /a ZIP_MB=ZIP_SIZE/1048576
 echo.
-echo [å®Œæˆ] å·²ç”Ÿæˆ: %ZIP%
-echo [ä¿¡æ¯] åŒ…å¤§å°: çº¦ %ZIP_MB% MB
-echo [æç¤º] è§£åŽ‹åŽè¯·ä½¿ç”¨ç®¡ç†å‘˜èº«ä»½è¿è¡Œ yys-script.exe
+echo [Íê³É] ÒÑÉú³É: %ZIP%
+echo [ÐÅÏ¢] °ü´óÐ¡: Ô¼ %ZIP_MB% MB
+echo [ÌáÊ¾] ½âÑ¹ºóÇëÊ¹ÓÃ¹ÜÀíÔ±Éí·ÝÔËÐÐ yys-script.exe
 endlocal
