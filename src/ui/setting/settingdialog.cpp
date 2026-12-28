@@ -6,14 +6,25 @@
 
 #include "settingdialog.h"
 
+#include <QAbstractSpinBox>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDateTime>
 #include <QDir>
+#include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFileDialog>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPixmap>
 #include <QSaveFile>
+#include <QSpinBox>
+#include <QVBoxLayout>
 
 #include "src/core/AppPaths.h"
+#include "src/core/AppVersion.h"
 #include "src/core/Logger.h"
 #include "src/core/ProfileStore.h"
 #include "src/core/SettingManager.h"
@@ -21,33 +32,123 @@
 #include "src/engine/TaskRunner.h"
 #include "ui_SettingDialog.h"
 
+namespace {
+
+QSpinBox *makeIntSpin(QWidget *parent, int min, int max, int step)
+{
+    auto *spin = new QSpinBox(parent);
+    spin->setRange(min, max);
+    spin->setSingleStep(step);
+    return spin;
+}
+
+QDoubleSpinBox *makeDoubleSpin(QWidget *parent, double min, double max, double step, int decimals)
+{
+    auto *spin = new QDoubleSpinBox(parent);
+    spin->setDecimals(decimals);
+    spin->setRange(min, max);
+    spin->setSingleStep(step);
+    return spin;
+}
+
+// 分组卡片：白底圆角 + 标题 + 一句引擎说明
+QFrame *makeCard(const QString &title, const QString &subtitle)
+{
+    auto *card = new QFrame;
+    card->setObjectName(QStringLiteral("recognitionCard"));
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setSpacing(10);
+
+    auto *titleLabel = new QLabel(title);
+    titleLabel->setObjectName(QStringLiteral("cardTitle"));
+    layout->addWidget(titleLabel);
+
+    if (!subtitle.isEmpty()) {
+        auto *subLabel = new QLabel(subtitle);
+        subLabel->setObjectName(QStringLiteral("cardSubtitle"));
+        subLabel->setWordWrap(true);
+        layout->addWidget(subLabel);
+    }
+    return card;
+}
+
+// 参数行：左侧为参数名 + 解释，右侧为控件；同一卡片内除首行外上方加分隔线
+void addParamRow(QFrame *card, const QString &name, const QString &desc,
+                 QWidget *control, bool first)
+{
+    auto *layout = static_cast<QVBoxLayout *>(card->layout());
+    if (!first) {
+        auto *divider = new QFrame;
+        divider->setObjectName(QStringLiteral("paramDivider"));
+        divider->setFixedHeight(1);
+        layout->addWidget(divider);
+    }
+
+    auto *row = new QWidget;
+    row->setObjectName(QStringLiteral("paramRow"));
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    rowLayout->setSpacing(16);
+
+    auto *textLayout = new QVBoxLayout;
+    textLayout->setContentsMargins(0, 0, 0, 0);
+    textLayout->setSpacing(2);
+    auto *nameLabel = new QLabel(name);
+    nameLabel->setObjectName(QStringLiteral("paramName"));
+    auto *descLabel = new QLabel(desc);
+    descLabel->setObjectName(QStringLiteral("paramDesc"));
+    descLabel->setWordWrap(true);
+    textLayout->addWidget(nameLabel);
+    textLayout->addWidget(descLabel);
+
+    rowLayout->addLayout(textLayout, 1);
+    if (control) {
+        control->setFixedWidth(148);
+        rowLayout->addWidget(control, 0, Qt::AlignVCenter);
+    }
+    layout->addWidget(row);
+}
+
+} // namespace
+
 
 SettingDialog::SettingDialog(QWidget *parent) :
     QDialog(parent), ui(new Ui::SettingDialog) {
     ui->setupUi(this);
 
+    // 左侧导航与右侧内容页联动
+    connect(ui->navList, &QListWidget::currentRowChanged,
+            ui->stack, &QStackedWidget::setCurrentIndex);
+    ui->navList->setCurrentRow(0);
+
+    buildRecognitionPage();
     initSetting();
 
-    // GitHub 项目指引链接，点击用默认浏览器打开
-    auto *githubLink = new QLabel(this);
-    githubLink->setText("<a href=\"https://github.com/Ferrarii-430/onmyoji-script\" "
-                        "style=\"color:#5b6cf0; text-decoration:none;\">GitHub 项目地址</a>");
-    githubLink->setOpenExternalLinks(true);
-    githubLink->setCursor(Qt::PointingHandCursor);
-    githubLink->setToolTip("点击在浏览器中打开项目主页");
-    githubLink->setGeometry(120, 320, 171, 20);
-    githubLink->setAlignment(Qt::AlignCenter);
+    // 所有数字输入框与下拉框禁用鼠标滚轮改值，防止滚动页面时误改配置
+    const auto spinBoxes = findChildren<QAbstractSpinBox *>();
+    for (QAbstractSpinBox *spin : spinBoxes) {
+        spin->installEventFilter(this);
+    }
+    const auto comboBoxes = findChildren<QComboBox *>();
+    for (QComboBox *combo : comboBoxes) {
+        combo->installEventFilter(this);
+    }
 
-    // 手动检查更新链接：调用 UpdateChecker 立即向 Gitee 查询最新发行版。
-    // setOpenExternalLinks(false) 让 linkActivated 信号在本进程内触发，而非打开浏览器。
-    auto *checkUpdateLink = new QLabel(this);
-    checkUpdateLink->setText("<a href=\"#\" "
-                             "style=\"color:#5b6cf0; text-decoration:none;\">检查更新</a>");
-    checkUpdateLink->setCursor(Qt::PointingHandCursor);
-    checkUpdateLink->setToolTip("立即向 Gitee 查询最新发行版");
-    checkUpdateLink->setGeometry(120, 352, 171, 20);
-    checkUpdateLink->setAlignment(Qt::AlignCenter);
-    connect(checkUpdateLink, &QLabel::linkActivated, this, [this]() {
+    // 关于页：Logo、版本信息与链接
+    QPixmap logo(QStringLiteral(":/img/logo.jpg"));
+    if (!logo.isNull()) {
+        ui->logoLabel->setPixmap(
+            logo.scaled(116, 116, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    }
+    ui->versionLabel->setText(QStringLiteral("当前版本：v%1").arg(QStringLiteral(APP_VERSION)));
+    ui->githubLink->setOpenExternalLinks(true);
+    ui->githubLink->setCursor(Qt::PointingHandCursor);
+    ui->githubLink->setToolTip("点击在浏览器中打开项目主页");
+    // setOpenExternalLinks(false) 让 linkActivated 信号在本进程内触发，而非打开浏览器
+    ui->checkUpdateLink->setCursor(Qt::PointingHandCursor);
+    ui->checkUpdateLink->setToolTip("立即向 Gitee 查询最新发行版");
+    connect(ui->checkUpdateLink, &QLabel::linkActivated, this, [this]() {
         // notifyOnNoUpdate=true：无论结果如何都弹窗提示用户
         UpdateChecker::instance().checkAsync(true);
     });
@@ -57,16 +158,111 @@ SettingDialog::SettingDialog(QWidget *parent) :
     connect(ui->btnCancel, &QToolButton::clicked, this, &SettingDialog::onCancelClicked);
     connect(ui->configExportBtn, &QToolButton::clicked, this, &SettingDialog::onConfigExportClicked);
     connect(ui->configImportBtn, &QToolButton::clicked, this, &SettingDialog::onConfigImportClicked);
-
-    // 保存原始值
-    m_originalMouseMode = SETTING_CONFIG.getMouseControlMode();
-    m_originalMouseSpeed = SETTING_CONFIG.getMouseSpeed();
-    m_originalScreenshotMode = SETTING_CONFIG.getScreenshotMode();
-    m_originalScreenshotMode = SETTING_CONFIG.getMouseClickMode();
 }
 
 SettingDialog::~SettingDialog() {
     delete ui;
+}
+
+bool SettingDialog::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::Wheel
+        && (qobject_cast<QAbstractSpinBox *>(watched) || qobject_cast<QComboBox *>(watched))) {
+        // 直接吞掉，不让滚轮修改数值或选项
+        event->ignore();
+        return true;
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
+void SettingDialog::buildRecognitionPage()
+{
+    QVBoxLayout *contentLayout = ui->recognitionContentLayout;
+
+    // OpenCV 识别
+    QFrame *opencvCard = makeCard(
+        QStringLiteral("OpenCV 识别"),
+        QStringLiteral("基于模板图片的灰度匹配，适合图标、按钮等画面像素稳定的元素。"
+                       "颜色校验容差仅在步骤开启颜色校验时生效。"));
+    m_opencvColorHueTol = makeIntSpin(opencvCard, 0, 179, 5);
+    m_opencvColorSatTol = makeIntSpin(opencvCard, 0, 255, 5);
+    m_opencvColorValTol = makeIntSpin(opencvCard, 0, 255, 5);
+    addParamRow(opencvCard,
+                QStringLiteral("色相容差 (H)"),
+                QStringLiteral("HSV 颜色校验中色相通道允许的平均值偏差，范围 0-179。"
+                               "调大对偏色更宽容，调小校验更严格。"),
+                m_opencvColorHueTol, true);
+    addParamRow(opencvCard,
+                QStringLiteral("饱和度容差 (S)"),
+                QStringLiteral("饱和度通道允许的平均值偏差，范围 0-255。"
+                               "调大允许颜色更淡或更灰的差异。"),
+                m_opencvColorSatTol, false);
+    addParamRow(opencvCard,
+                QStringLiteral("明度容差 (V)"),
+                QStringLiteral("明度通道允许的平均值偏差，范围 0-255。"
+                               "调大允许亮度差异，如高亮或阴影。"),
+                m_opencvColorValTol, false);
+    contentLayout->addWidget(opencvCard);
+
+    // YOLO 识别
+    QFrame *yoloCard = makeCard(
+        QStringLiteral("YOLO 识别"),
+        QStringLiteral("基于 onmyoji-yolo-v5 的目标检测，适合按钮、弹窗、战斗标记等位置不固定的元素。"));
+    m_yoloNmsThreshold = makeDoubleSpin(yoloCard, 0.05, 1.0, 0.05, 2);
+    addParamRow(yoloCard,
+                QStringLiteral("重叠框合并阈值 (NMS IoU)"),
+                QStringLiteral("同类检测框之间的重叠度超过该值时只保留置信度最高的一个，范围 0.05-1.0。"
+                               "调大保留更多相邻目标，调小去重更激进。"),
+                m_yoloNmsThreshold, true);
+    contentLayout->addWidget(yoloCard);
+
+    // OCR 识别
+    QFrame *ocrCard = makeCard(
+        QStringLiteral("OCR 识别"),
+        QStringLiteral("基于 PP-OCRv6 的文字识别，适合读取文案和数值；以下参数对所有方案全局生效。"));
+    m_ocrMaxSideLen = makeIntSpin(ocrCard, 0, 8000, 100);
+    m_ocrMaxSideLen->setSpecialValueText(QStringLiteral("不限制"));
+    m_ocrBoxScoreThresh = makeDoubleSpin(ocrCard, 0.05, 1.0, 0.05, 2);
+    m_ocrBoxThresh = makeDoubleSpin(ocrCard, 0.05, 1.0, 0.05, 2);
+    m_ocrUnclipRatio = makeDoubleSpin(ocrCard, 1.0, 3.0, 0.1, 1);
+    addParamRow(ocrCard,
+                QStringLiteral("最大边长"),
+                QStringLiteral("推理前把图像最长边限制在该值以内，0 表示不限制、不缩放。"
+                               "调小可提速但小字会变糊，调大更适合小区域裁剪图。"),
+                m_ocrMaxSideLen, true);
+    addParamRow(ocrCard,
+                QStringLiteral("文本框置信度阈值"),
+                QStringLiteral("文字检测框的置信度下限，范围 0.05-1.0，低于它的文本框会被直接丢弃。"
+                               "注意：高于方案传入的阈值时会覆盖方案阈值。"),
+                m_ocrBoxScoreThresh, false);
+    addParamRow(ocrCard,
+                QStringLiteral("文本检测阈值"),
+                QStringLiteral("文字检测阶段的像素二值化阈值，范围 0.05-1.0。"
+                               "调低更能检出暗淡文字但易引入噪点，调高更严格、易漏检。"),
+                m_ocrBoxThresh, false);
+    addParamRow(ocrCard,
+                QStringLiteral("文本框扩边比例"),
+                QStringLiteral("检测框向外扩展的比例，范围 1.0-3.0。"
+                               "调大文本框更宽松，可避免切到文字边缘；过大会框入邻近内容。"),
+                m_ocrUnclipRatio, false);
+    contentLayout->addWidget(ocrCard);
+
+    // 识别失败处理
+    QFrame *guardCard = makeCard(
+        QStringLiteral("识别失败处理"),
+        QStringLiteral("统一控制所有方案在识别点击失败时的兜底动作。"));
+    m_globalAutoCancelCollab = new QCheckBox(QStringLiteral("全局开启"), guardCard);
+    m_globalAutoCancelCollab->setToolTip(
+        QStringLiteral("开启后任务运行期间所有识别点击失败时自动扫协作邀请弹窗并关闭后重试一次"
+                       "（影响全部方案与步骤，步骤内勾选仍可单独生效）"));
+    addParamRow(guardCard,
+                QStringLiteral("自动协作关闭"),
+                QStringLiteral("任务运行期间所有识别点击失败时，自动扫描协作邀请弹窗并关闭后重试一次"
+                               "（影响全部方案与步骤，步骤内单独勾选仍可生效）。"),
+                m_globalAutoCancelCollab, true);
+    contentLayout->addWidget(guardCard);
+
+    contentLayout->addStretch(1);
 }
 
 void SettingDialog::initSetting() const
@@ -89,7 +285,21 @@ void SettingDialog::initSetting() const
     ui->screenshotMode->setCurrentText(SETTING_CONFIG.getScreenshotMode());
     ui->mouseClickMode->setCurrentText(SETTING_CONFIG.getMouseClickMode());
     ui->persistScreenshot->setChecked(SETTING_CONFIG.getPersistScreenshot());
-    ui->globalAutoCancelCollab->setChecked(SETTING_CONFIG.getGlobalAutoCancelCollab());
+    m_globalAutoCancelCollab->setChecked(SETTING_CONFIG.getGlobalAutoCancelCollab());
+
+    // OpenCV 参数
+    m_opencvColorHueTol->setValue(SETTING_CONFIG.getOpencvColorHueTol());
+    m_opencvColorSatTol->setValue(SETTING_CONFIG.getOpencvColorSatTol());
+    m_opencvColorValTol->setValue(SETTING_CONFIG.getOpencvColorValTol());
+
+    // YOLO 参数
+    m_yoloNmsThreshold->setValue(SETTING_CONFIG.getYoloNmsThreshold());
+
+    // OCR 参数
+    m_ocrMaxSideLen->setValue(SETTING_CONFIG.getOcrMaxSideLen());
+    m_ocrBoxScoreThresh->setValue(SETTING_CONFIG.getOcrBoxScoreThresh());
+    m_ocrBoxThresh->setValue(SETTING_CONFIG.getOcrBoxThresh());
+    m_ocrUnclipRatio->setValue(SETTING_CONFIG.getOcrUnclipRatio());
 
     // 根据配置值设置当前选项
     QString currentMouseMode = SETTING_CONFIG.getMouseControlMode();
@@ -136,11 +346,20 @@ void SettingDialog::onSaveClicked()
     QString screenshotMode = ui->screenshotMode->currentData().toString();
     QString mouseClickMode = ui->mouseClickMode->currentData().toString();
     bool persistScreenshot = ui->persistScreenshot->isChecked();
-    bool globalAutoCancelCollab = ui->globalAutoCancelCollab->isChecked();
+    bool globalAutoCancelCollab = m_globalAutoCancelCollab->isChecked();
+    int opencvColorHueTol = m_opencvColorHueTol->value();
+    int opencvColorSatTol = m_opencvColorSatTol->value();
+    int opencvColorValTol = m_opencvColorValTol->value();
+    double yoloNmsThreshold = m_yoloNmsThreshold->value();
+    int ocrMaxSideLen = m_ocrMaxSideLen->value();
+    double ocrBoxScoreThresh = m_ocrBoxScoreThresh->value();
+    double ocrBoxThresh = m_ocrBoxThresh->value();
+    double ocrUnclipRatio = m_ocrUnclipRatio->value();
 
     // 验证数据
     if (mouseSpeed < 1 || mouseSpeed > 10) {
         QMessageBox::warning(this, "输入错误", "鼠标速度必须在1-10之间");
+        ui->navList->setCurrentRow(3);
         ui->mouseSpeed->setFocus();
         return;
     }
@@ -153,6 +372,14 @@ void SettingDialog::onSaveClicked()
     config["mouseClickMode"] = mouseClickMode;
     config["persistScreenshot"] = persistScreenshot;
     config["globalAutoCancelCollab"] = globalAutoCancelCollab;
+    config["opencvColorHueTol"] = opencvColorHueTol;
+    config["opencvColorSatTol"] = opencvColorSatTol;
+    config["opencvColorValTol"] = opencvColorValTol;
+    config["yoloNmsThreshold"] = yoloNmsThreshold;
+    config["ocrMaxSideLen"] = ocrMaxSideLen;
+    config["ocrBoxScoreThresh"] = ocrBoxScoreThresh;
+    config["ocrBoxThresh"] = ocrBoxThresh;
+    config["ocrUnclipRatio"] = ocrUnclipRatio;
 
     // 保存到文件
     if (saveConfigToFile(config)) {

@@ -7,6 +7,9 @@
 
 #include <QDialog>
 
+class QCheckBox;
+class QDoubleSpinBox;
+class QSpinBox;
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class SettingDialog; }
@@ -18,6 +21,10 @@ Q_OBJECT
 public:
     explicit SettingDialog(QWidget *parent = nullptr);
     ~SettingDialog() override;
+
+protected:
+    // 吞掉数字输入框/下拉框的滚轮事件，防止误改数值
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
     void initSetting() const;  // 初始化设置显示
@@ -33,10 +40,19 @@ signals:
 private:
     Ui::SettingDialog *ui;
 
-    // 保存原始值用于取消操作
-    QString m_originalMouseMode;
-    int m_originalMouseSpeed;
-    QString m_originalScreenshotMode;
+    // 识别配置页控件（页面内容由 buildRecognitionPage 动态构建）
+    QCheckBox *m_globalAutoCancelCollab = nullptr;
+    QSpinBox *m_opencvColorHueTol = nullptr;
+    QSpinBox *m_opencvColorSatTol = nullptr;
+    QSpinBox *m_opencvColorValTol = nullptr;
+    QDoubleSpinBox *m_yoloNmsThreshold = nullptr;
+    QSpinBox *m_ocrMaxSideLen = nullptr;
+    QDoubleSpinBox *m_ocrBoxScoreThresh = nullptr;
+    QDoubleSpinBox *m_ocrBoxThresh = nullptr;
+    QDoubleSpinBox *m_ocrUnclipRatio = nullptr;
+
+    // 构建识别配置页的分组卡片与参数说明
+    void buildRecognitionPage();
 
     // 保存配置到文件
     bool saveConfigToFile(const QJsonObject& config);

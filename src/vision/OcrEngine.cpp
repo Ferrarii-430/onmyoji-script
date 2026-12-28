@@ -9,6 +9,7 @@
 
 #include "src/core/AppPaths.h"
 #include "src/core/Logger.h"
+#include "src/core/SettingManager.h"
 #include "src/vision/ocr/OcrLite.h"
 
 namespace vision {
@@ -25,14 +26,9 @@ std::mutex& ocrMutex()
     return mutex;
 }
 
-// 推理参数与原 RapidOCR-json.exe 的调用参数保持一致（见旧 QProcess 实现与 cmd.txt）
+// 推理参数默认值与原 RapidOCR-json.exe 的调用参数保持一致（见旧 QProcess 实现与 cmd.txt），
+// 其中 maxSideLen / boxScoreThresh / boxThresh / unClipRatio 可在设置中调整，运行时从全局配置读取。
 constexpr int kOcrNumThread = 4;
-constexpr float kBoxScoreThresh = 0.5f;
-constexpr float kBoxThresh = 0.3f;
-constexpr float kUnClipRatio = 1.6f;
-constexpr int kMaxSideLen = 3084;
-constexpr bool kDoAngle = false;
-constexpr bool kMostAngle = false;
 
 // OCR 引擎单例：模型常驻，只加载一次；加载失败抛异常并保持未初始化，下次调用重试。
 // 调用方必须持有 ocrMutex()（初始化与推理共用同一把锁）。
@@ -113,9 +109,13 @@ QJsonObject runRapidOCR(const cv::Mat& image, int padding)
         } else {
             bgr = image;
         }
-        const OcrResult result = ocrLite().detect(bgr, padding, kMaxSideLen,
-                                                   kBoxScoreThresh, kBoxThresh, kUnClipRatio,
-                                                   kDoAngle, kMostAngle);
+        const int maxSideLen = SETTING_CONFIG.getOcrMaxSideLen();
+        const float boxScoreThresh = static_cast<float>(SETTING_CONFIG.getOcrBoxScoreThresh());
+        const float boxThresh = static_cast<float>(SETTING_CONFIG.getOcrBoxThresh());
+        const float unClipRatio = static_cast<float>(SETTING_CONFIG.getOcrUnclipRatio());
+        const OcrResult result = ocrLite().detect(bgr, padding, maxSideLen,
+                                                   boxScoreThresh, boxThresh, unClipRatio,
+                                                   /*doAngle=*/false, /*mostAngle=*/false);
         return ocrResultToJson(result);
     } catch (const Ort::Exception& e) {
         qWarning() << "OCR推理失败:" << e.what();

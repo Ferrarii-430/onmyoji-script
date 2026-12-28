@@ -107,6 +107,94 @@ bool SettingManager::parseConfig() {
         m_globalAutoCancelCollab = false;
     }
 
+    // 解析 OCR 最大边长；缺失或非法时回退默认值
+    if (m_config.contains("ocrMaxSideLen") && m_config["ocrMaxSideLen"].isDouble()) {
+        m_ocrMaxSideLen = m_config["ocrMaxSideLen"].toInt();
+        if (m_ocrMaxSideLen < 0 || m_ocrMaxSideLen > 8000) {
+            qWarning() << "ocrMaxSideLen 值超出范围 (0-8000)，使用默认值: 3084";
+            m_ocrMaxSideLen = 3084;
+        }
+    } else {
+        m_ocrMaxSideLen = 3084;
+    }
+
+    // 解析 OCR 文本框置信度阈值
+    if (m_config.contains("ocrBoxScoreThresh") && m_config["ocrBoxScoreThresh"].isDouble()) {
+        m_ocrBoxScoreThresh = m_config["ocrBoxScoreThresh"].toDouble();
+        if (m_ocrBoxScoreThresh < 0.05 || m_ocrBoxScoreThresh > 1.0) {
+            qWarning() << "ocrBoxScoreThresh 值超出范围 (0.05-1.0)，使用默认值: 0.5";
+            m_ocrBoxScoreThresh = 0.5;
+        }
+    } else {
+        m_ocrBoxScoreThresh = 0.5;
+    }
+
+    // 解析 OCR 检测阈值
+    if (m_config.contains("ocrBoxThresh") && m_config["ocrBoxThresh"].isDouble()) {
+        m_ocrBoxThresh = m_config["ocrBoxThresh"].toDouble();
+        if (m_ocrBoxThresh < 0.05 || m_ocrBoxThresh > 1.0) {
+            qWarning() << "ocrBoxThresh 值超出范围 (0.05-1.0)，使用默认值: 0.3";
+            m_ocrBoxThresh = 0.3;
+        }
+    } else {
+        m_ocrBoxThresh = 0.3;
+    }
+
+    // 解析 OCR 文本框扩边比例
+    if (m_config.contains("ocrUnclipRatio") && m_config["ocrUnclipRatio"].isDouble()) {
+        m_ocrUnclipRatio = m_config["ocrUnclipRatio"].toDouble();
+        if (m_ocrUnclipRatio < 1.0 || m_ocrUnclipRatio > 3.0) {
+            qWarning() << "ocrUnclipRatio 值超出范围 (1.0-3.0)，使用默认值: 1.6";
+            m_ocrUnclipRatio = 1.6;
+        }
+    } else {
+        m_ocrUnclipRatio = 1.6;
+    }
+
+    // 解析 OpenCV HSV 颜色校验色相容差 (H: 0-179)
+    if (m_config.contains("opencvColorHueTol") && m_config["opencvColorHueTol"].isDouble()) {
+        m_opencvColorHueTol = m_config["opencvColorHueTol"].toInt();
+        if (m_opencvColorHueTol < 0 || m_opencvColorHueTol > 179) {
+            qWarning() << "opencvColorHueTol 值超出范围 (0-179)，使用默认值: 25";
+            m_opencvColorHueTol = 25;
+        }
+    } else {
+        m_opencvColorHueTol = 25;
+    }
+
+    // 解析 OpenCV HSV 颜色校验饱和度容差 (S: 0-255)
+    if (m_config.contains("opencvColorSatTol") && m_config["opencvColorSatTol"].isDouble()) {
+        m_opencvColorSatTol = m_config["opencvColorSatTol"].toInt();
+        if (m_opencvColorSatTol < 0 || m_opencvColorSatTol > 255) {
+            qWarning() << "opencvColorSatTol 值超出范围 (0-255)，使用默认值: 60";
+            m_opencvColorSatTol = 60;
+        }
+    } else {
+        m_opencvColorSatTol = 60;
+    }
+
+    // 解析 OpenCV HSV 颜色校验明度容差 (V: 0-255)
+    if (m_config.contains("opencvColorValTol") && m_config["opencvColorValTol"].isDouble()) {
+        m_opencvColorValTol = m_config["opencvColorValTol"].toInt();
+        if (m_opencvColorValTol < 0 || m_opencvColorValTol > 255) {
+            qWarning() << "opencvColorValTol 值超出范围 (0-255)，使用默认值: 60";
+            m_opencvColorValTol = 60;
+        }
+    } else {
+        m_opencvColorValTol = 60;
+    }
+
+    // 解析 YOLO NMS IoU 阈值
+    if (m_config.contains("yoloNmsThreshold") && m_config["yoloNmsThreshold"].isDouble()) {
+        m_yoloNmsThreshold = m_config["yoloNmsThreshold"].toDouble();
+        if (m_yoloNmsThreshold < 0.05 || m_yoloNmsThreshold > 1.0) {
+            qWarning() << "yoloNmsThreshold 值超出范围 (0.05-1.0)，使用默认值: 0.55";
+            m_yoloNmsThreshold = 0.55;
+        }
+    } else {
+        m_yoloNmsThreshold = 0.55;
+    }
+
     return true;
 }
 

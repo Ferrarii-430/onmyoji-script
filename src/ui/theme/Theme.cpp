@@ -272,6 +272,96 @@ QTableCornerButton::section {
     border: none;
 }
 
+/* 设置弹窗：左侧导航列表与右侧页标题 */
+QListWidget#navList {
+    background-color: #ffffff;
+    border: 1px solid #d4d7e0;
+    border-radius: 8px;
+    padding: 6px;
+    outline: none;
+}
+QListWidget#navList::item {
+    padding: 8px 12px;
+    margin: 2px 0px;
+    border-radius: 5px;
+    color: #4a4d57;
+}
+QListWidget#navList::item:hover {
+    background-color: #eef0fb;
+    color: #3f4cb8;
+}
+QListWidget#navList::item:selected {
+    background-color: #5b6cf0;
+    color: #ffffff;
+    font-weight: bold;
+}
+QLabel#pageTitleAbout, QLabel#pageTitleRecognition,
+QLabel#pageTitleGeneral, QLabel#pageTitleMouse {
+    font-size: 15px;
+    font-weight: bold;
+    color: #2b2d33;
+    padding-bottom: 4px;
+}
+
+/* 识别配置页：滚动区透明 + 分组卡片 + 参数行 */
+QScrollArea#recognitionScroll {
+    background: transparent;
+    border: none;
+}
+QWidget#recognitionContent {
+    background: transparent;
+}
+QFrame#recognitionCard {
+    background-color: #ffffff;
+    border: 1px solid #e2e4ec;
+    border-radius: 8px;
+}
+QLabel#cardTitle {
+    font-size: 14px;
+    font-weight: bold;
+    color: #2b2d33;
+}
+QLabel#cardSubtitle {
+    font-size: 12px;
+    color: #8a90a2;
+}
+QLabel#paramName {
+    font-size: 13px;
+    color: #2b2d33;
+}
+QLabel#paramDesc {
+    font-size: 12px;
+    color: #8a90a2;
+}
+QWidget#paramRow {
+    background: transparent;
+}
+QFrame#paramDivider {
+    background-color: #eceef4;
+    border: none;
+}
+
+/* 关于页：居中 Logo、应用名与免责声明卡片 */
+QLabel#appNameLabel {
+    font-size: 18px;
+    font-weight: bold;
+    color: #2b2d33;
+}
+QFrame#aboutDisclaimer {
+    background-color: #fff8e6;
+    border: 1px solid #f2c56b;
+    border-radius: 8px;
+}
+QLabel#aboutDisclaimerTitle {
+    font-size: 13px;
+    font-weight: bold;
+    color: #b45309;
+}
+QLabel#aboutDisclaimerBody {
+    font-size: 12px;
+    color: #8a5a1a;
+}
+
 /* ---------- 日志输出：控制台风格 ---------- */
 QPlainTextEdit {
     background-color: #1f2430;

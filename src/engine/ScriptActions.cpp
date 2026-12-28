@@ -648,7 +648,10 @@ QString ScriptActions::opencvRecognizesAndClickImpl(const QString& templPath, co
     cv::Rect matchRect = vision::convertNormalizedRectToCapture(matchRectBase, scaleInfo);
 
     // HSV 颜色校验：形状匹配高分但颜色不符(同形状不同色模板)则判为未找到
-    if (colorCheck && !vision::verifyHsvColorMatch(winImg, templColor, matchRect)) {
+    if (colorCheck && !vision::verifyHsvColorMatch(winImg, templColor, matchRect,
+                                                   SETTING_CONFIG.getOpencvColorHueTol(),
+                                                   SETTING_CONFIG.getOpencvColorSatTol(),
+                                                   SETTING_CONFIG.getOpencvColorValTol())) {
         Logger::log(QString("形状匹配 score=%1 但 HSV 颜色校验不通过，判为未找到").arg(score));
         return nullptr;
     }
@@ -751,7 +754,10 @@ std::vector<OpenCvMatch> ScriptActions::opencvFindAll(const QString& templPath, 
         cv::Rect matchRect = vision::convertNormalizedRectToCapture(m.rect, scaleInfo);
 
         // HSV 颜色校验：不通过则跳过该匹配
-        if (colorCheck && !vision::verifyHsvColorMatch(winImg, templColor, matchRect)) {
+        if (colorCheck && !vision::verifyHsvColorMatch(winImg, templColor, matchRect,
+                                                       SETTING_CONFIG.getOpencvColorHueTol(),
+                                                       SETTING_CONFIG.getOpencvColorSatTol(),
+                                                       SETTING_CONFIG.getOpencvColorValTol())) {
             qDebug() << QString("opencvFindAll: score=%1 但 HSV 颜色校验不通过，跳过").arg(m.score, 0, 'f', 2);
             continue;
         }
@@ -1625,7 +1631,10 @@ QString ScriptActions::swipeBetweenEndpoints(const SwipeEndpoint& from, const Sw
                                     .arg(ep.opencvScore, 0, 'f', 2));
                 }
                 outRoi = vision::convertNormalizedRectToCapture(matchRectBase, scaleInfo);
-                if (ep.colorCheck && !vision::verifyHsvColorMatch(winImg, templColor, outRoi)) {
+                if (ep.colorCheck && !vision::verifyHsvColorMatch(winImg, templColor, outRoi,
+                                                                  SETTING_CONFIG.getOpencvColorHueTol(),
+                                                                  SETTING_CONFIG.getOpencvColorSatTol(),
+                                                                  SETTING_CONFIG.getOpencvColorValTol())) {
                     return fail(QString("OpenCV颜色校验未通过"));
                 }
                 if (outRoi.width <= 0 || outRoi.height <= 0) {
@@ -1646,7 +1655,8 @@ QString ScriptActions::swipeBetweenEndpoints(const SwipeEndpoint& from, const Sw
                 if (ep.yoloLabel.trimmed().isEmpty()) {
                     return fail(QStringLiteral("YOLO标签为空"));
                 }
-                const auto detections = YOLODetector::getInstance().detect(winImg, ep.yoloScore);
+                const auto detections = YOLODetector::getInstance().detect(winImg, ep.yoloScore,
+                                                                           SETTING_CONFIG.getYoloNmsThreshold());
                 for (const auto& det : detections) {
                     const QString label = ClassNameCache::getClassName(det.class_id);
                     if (!comparesEqual(label, ep.yoloLabel)) {
@@ -1751,7 +1761,8 @@ QString ScriptActions::yoloRecognizesAndClickImpl(const double threshold, const 
     cv::Point clickPt;
     cv::Rect matchRect;
     float matchConfidence = 0.0f;
-    auto final_detections = YOLODetector::getInstance().detect(captureImg, threshold);
+    auto final_detections = YOLODetector::getInstance().detect(captureImg, threshold,
+                                                               SETTING_CONFIG.getYoloNmsThreshold());
 
     // 在图像上绘制检测结果
     for (const auto& det : final_detections) {
@@ -1826,7 +1837,8 @@ std::vector<Detection> ScriptActions::yoloRecognizes(const double threshold)
 
     cv::Mat captureImg = winImg.clone();
 
-    auto final_detections = YOLODetector::getInstance().detect(captureImg, threshold);
+    auto final_detections = YOLODetector::getInstance().detect(captureImg, threshold,
+                                                               SETTING_CONFIG.getYoloNmsThreshold());
 
     // 在图像上绘制检测结果
     for (auto& det : final_detections) {
