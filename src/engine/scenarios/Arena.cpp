@@ -96,11 +96,13 @@ namespace scenarios
         if (actions.ocrContainsText("点击空白处跳过", kOcrScore, QRectF(19.4, 67.6, 60.4, 32.4), ocr::Enhance::Upscale))
         {
             waitWithEventProcessing(3000);
-            if (actions.ocrRecognizesAndClick("点击空白处跳过", kOcrScore, randomClick, QRectF(19.4, 67.6, 60.4, 32.4),
-                                              ocr::Enhance::Upscale).isEmpty())
+            if (actions.yoloRecognizesAndClick(0.55, false, "common-btn-red_x_solid").isEmpty())
             {
-                Logger::log(QString("点击【点击空白处跳过】失败"));
-                return false;
+                if (actions.yoloRecognizesAndClick(0.55, false, "common-btn-red_x_transparent").isEmpty())
+                {
+                    Logger::log(QString("点击【点击空白处跳过】失败"));
+                    return false;
+                }
             }
         }
 

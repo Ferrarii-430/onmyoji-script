@@ -227,6 +227,7 @@ namespace scenarios
                 }
 
                 waitWithEventProcessing(2000);
+                skillLevel++;
                 return true;
             }
 
@@ -290,7 +291,9 @@ namespace scenarios
                         return false;
                     }
 
-                    waitRandomWithEventProcessing(2000, 200);
+                    waitRandomWithEventProcessing(3000, 200);
+
+                    //TODO 此处有问题，需要判断是否获取到柔风抱暖 加上对应技能等级
 
                     //识别是否有“获得奖励”
                     if (actions.ocrRecognizesAndClick("获得奖励", 0.55, true, QRectF(15.6, 10.4, 67.2, 72.4),
