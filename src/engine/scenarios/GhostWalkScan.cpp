@@ -322,12 +322,12 @@ namespace {
             if (!e.v) {
                 if (!loggedFail) {
                     loggedFail = true;
-                    Logger::log(QString("百鬼夜行自动投豆: 共享内存打不开 pid=%1 name=%2 err=%3")
+                    Logger::log(QString("百鬼夜行自动投豆: 无法读取数据 pid=%1 name=%2 err=%3")
                         .arg(pid).arg(name).arg(errOpen));
                 }
                 return false;
             }
-            Logger::log(QString("百鬼夜行自动投豆: 共享内存已连接 pid=%1 name=%2")
+            Logger::log(QString("百鬼夜行自动投豆: 数据读取就绪 pid=%1 name=%2")
                 .arg(pid).arg(name));
         }
         if (cache.size() > 8) {          // 兜底：避免长时间运行堆积句柄
@@ -383,7 +383,7 @@ namespace {
         const bool ok = (view->sequence == s1);   // 两次一致才算这一帧完整
         if (ok && !out.tg.isEmpty() && !sawLiveLog) {
             sawLiveLog = true;
-            Logger::log(QString("百鬼夜行自动投豆: 共享内存已接管 targets=%1 items=%2 豆子=%3")
+            Logger::log(QString("百鬼夜行自动投豆: 已接管数据 targets=%1 items=%2 豆子=%3")
                 .arg(out.tg.size()).arg(out.items.size()).arg(out.bean));
         }
         return ok;
@@ -439,10 +439,10 @@ bool executeGhostWalkScan()
     if (!scanner.ensureOpen(pid)) {
         // DLL 未注入时实体映射不存在。下发一次日志路径即可让注入器把 DLL
         // 加载进游戏进程（纯注入，不产生任何截图），再重试映射。
-        Logger::log(QString("百鬼夜行扫描: 实体共享内存未找到 (PID=%1)，尝试注入 hook DLL").arg(pid));
+        Logger::log(QString("百鬼夜行扫描: 未获取到实体数据 (PID=%1)，尝试注入 hook DLL").arg(pid));
         capture::setDllLogPath();
         if (!scanner.ensureOpen(pid)) {
-            Logger::log(QString("百鬼夜行扫描: 注入后仍未找到实体共享内存 (PID=%1)"
+            Logger::log(QString("百鬼夜行扫描: 注入后仍未获取到实体数据 (PID=%1)"
                 " —— DLL 版本过旧（需含实体扫描子系统）或注入失败").arg(pid));
             return false;
         }

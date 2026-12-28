@@ -127,7 +127,7 @@ namespace scenarios
 
             // OpenCV 模板全部未命中：改用内存读取当前浮动岛（共享内存按需扫描），
             // 内存读取也失败则返回 None（调用方按 false 处理）
-            Logger::log(QStringLiteral("OpenCV 未识别到六道之门场景，改用内存读取浮岛"));
+            Logger::log(QStringLiteral("OpenCV 未识别到六道之门场景，改为读取浮岛数据"));
             return detectSixGatesSceneByMemory();
         }
 
@@ -775,7 +775,7 @@ namespace scenarios
         UiTextReader& reader = UiTextReader::instance();
         if (!reader.bind(GameWindow::instance().currentPid()))
         {
-            Logger::log(QStringLiteral("内存读取剩余回合数失败：无法打开游戏进程"));
+            Logger::log(QStringLiteral("读取剩余回合数失败：无法打开游戏进程"));
             return -1;
         }
 
@@ -825,11 +825,11 @@ namespace scenarios
         }
         if (rounds < 0)
         {
-            Logger::log(QStringLiteral("内存读取剩余回合数失败：未找到「回合后迎战」标签或数字记录"));
+            Logger::log(QStringLiteral("读取剩余回合数失败：未找到「回合后迎战」标签或数字记录"));
             return -1;
         }
 
-        Logger::log(QStringLiteral("内存读取剩余回合数: %1").arg(rounds));
+        Logger::log(QStringLiteral("读取到剩余回合数数据: %1").arg(rounds));
         return rounds;
     }
 
@@ -906,16 +906,16 @@ namespace scenarios
         }
 
         // OCR 3 次都没拿到，改用内存读取
-        Logger::log(QStringLiteral("OCR 连续 3 次未识别到回合数，改用内存读取"));
+        Logger::log(QStringLiteral("OCR 连续 3 次未识别到回合数，改为读取剩余回合数数据"));
         const int remainingRounds = getRemainingRoundsFromMemory();
         if (remainingRounds < 0)
         {
-            Logger::log(QStringLiteral("内存读取回合数也失败，返回 -1"));
+            Logger::log(QStringLiteral("读取回合数也失败，返回 -1"));
             return -1;
         }
 
         const int currentRounds = ROUND_TOTAL - remainingRounds;
-        Logger::log(QString("内存读取剩余回合数: %1，当前回合: %2/%3")
+        Logger::log(QString("读取到剩余回合数: %1，当前回合: %2/%3")
                     .arg(remainingRounds).arg(currentRounds).arg(ROUND_TOTAL));
         return currentRounds;
     }
@@ -971,7 +971,7 @@ namespace scenarios
 
         if (!tryOpen())
         {
-            Logger::log(QStringLiteral("六道浮岛: 共享内存未找到 (PID=%1)，尝试注入 hook DLL").arg(pid));
+            Logger::log(QStringLiteral("六道浮岛: 未获取到数据 (PID=%1)，尝试注入 hook DLL").arg(pid));
             capture::setDllLogPath();
             for (int i = 0; i < 50 && !tryOpen(); ++i)
             {
@@ -979,7 +979,7 @@ namespace scenarios
             }
             if (!tryOpen())
             {
-                Logger::log(QStringLiteral("六道浮岛: 注入后仍无法打开共享内存"));
+                Logger::log(QStringLiteral("六道浮岛: 注入后仍无法获取数据"));
                 return {};
             }
         }
@@ -987,7 +987,7 @@ namespace scenarios
         LiudaoShared* view = e.v;
         if (view->magic != LD_SHARED_MAGIC || view->version != LD_SHARED_VERSION)
         {
-            Logger::log(QStringLiteral("六道浮岛: 共享内存头不匹配"));
+            Logger::log(QStringLiteral("六道浮岛: 数据校验失败"));
             return {};
         }
 
@@ -1087,7 +1087,7 @@ namespace scenarios
 
         if (!tryOpen())
         {
-            Logger::log(QStringLiteral("六道技能: 共享内存未找到 (PID=%1)，尝试注入 hook DLL").arg(pid));
+            Logger::log(QStringLiteral("六道技能: 未获取到数据 (PID=%1)，尝试注入 hook DLL").arg(pid));
             capture::setDllLogPath();
             for (int i = 0; i < 50 && !tryOpen(); ++i)
             {
@@ -1095,7 +1095,7 @@ namespace scenarios
             }
             if (!tryOpen())
             {
-                Logger::log(QStringLiteral("六道技能: 注入后仍无法打开共享内存"));
+                Logger::log(QStringLiteral("六道技能: 注入后仍无法获取数据"));
                 return {};
             }
         }
@@ -1103,7 +1103,7 @@ namespace scenarios
         LiudaoSkillShared* view = e.v;
         if (view->magic != LS_SHARED_MAGIC || view->version != LS_SHARED_VERSION)
         {
-            Logger::log(QStringLiteral("六道技能: 共享内存头不匹配"));
+            Logger::log(QStringLiteral("六道技能: 数据校验失败"));
             return {};
         }
 
@@ -1222,7 +1222,7 @@ namespace scenarios
             const QVector<FloatingIsland> islands = readFloatingIslands(3000);
             if (islands.isEmpty())
             {
-                Logger::log(QStringLiteral("内存读取浮岛失败，未识别到六道之门场景"));
+                Logger::log(QStringLiteral("读取浮岛数据失败，未识别到六道之门场景"));
                 return SixGatesScene::None;
             }
 
@@ -1245,7 +1245,7 @@ namespace scenarios
             {
                 QStringList kinds;
                 for (const FloatingIsland& island : islands) kinds.append(island.kind);
-                Logger::log(QStringLiteral("内存读到 %1 个浮岛，但类型无法对应场景: %2")
+                Logger::log(QStringLiteral("读取到 %1 个浮岛数据，但类型无法对应场景: %2")
                             .arg(islands.size()).arg(kinds.join(QStringLiteral(","))));
                 return SixGatesScene::None;
             }
@@ -1253,7 +1253,7 @@ namespace scenarios
             const cv::Size captureSize = GameWindow::instance().lastCaptureSize();
             if (captureSize.width <= 0 || captureSize.height <= 0)
             {
-                Logger::log(QStringLiteral("内存识别到浮岛(%1)，但截图尺寸无效，无法点击").arg(chosen->kind));
+                Logger::log(QStringLiteral("识别到浮岛数据(%1)，但截图尺寸无效，无法点击").arg(chosen->kind));
                 return SixGatesScene::None;
             }
 
@@ -1271,7 +1271,7 @@ namespace scenarios
                                       captureSize.height - 1);
             GameWindow::instance().clickInWindow(cv::Point(clickX, clickY));
 
-            Logger::log(QString("内存识别到六道之门场景: %1（%2，游戏坐标(%3,%4)），已点击 (%5,%6)")
+            Logger::log(QString("识别到六道之门场景: %1（%2，游戏坐标(%3,%4)），已点击 (%5,%6)")
                         .arg(QString::fromUtf8(chosenTempl->sceneName))
                         .arg(chosen->kind)
                         .arg(chosen->x, 0, 'f', 1)

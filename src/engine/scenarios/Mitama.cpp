@@ -279,7 +279,7 @@ namespace scenarios
             for (int i = 0; i < MAX_WAIT_NUM && TaskRunner::instance().isRunning(); ++i)
             {
                 Logger::log(QString("等待领取御魂奖励...(%1/%2)").arg(i+1).arg(MAX_WAIT_NUM));
-                //判断是否获取专属素材碎片
+                //判断是否获取 活动道具
                 if (!eventPropName.isEmpty())
                 {
                     if (!actions.ocrRecognizesAndClickAny(QStringList{eventPropName}, 0.65, true, QRectF(26.5, 41.5, 47.9, 24.0), ocr::Enhance::Upscale).isEmpty())

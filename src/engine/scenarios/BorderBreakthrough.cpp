@@ -51,6 +51,24 @@ namespace scenarios
         // 点击结界框并点击“进攻”，返回 false 表示未找到可按下的进攻按钮
         bool openRealmAndAttack(const Detection& det)
         {
+            //判断是否可以点击结界框
+            bool hasRealmRaid = false;
+            for (int i = 0; i < 8; ++i)
+            {
+                waitWithEventProcessing(1000);
+                Logger::log(QString("等待点击结界框...(%1/8)").arg(i + 1));
+                if (ScriptActions::instance().yoloContainsLabels(0.5, {"realm_raid-realm-normal", "realm_raid-realm-penetrated"}, false))
+                {
+                    waitWithEventProcessing(500);
+                    hasRealmRaid = true;
+                    break;
+                }
+            }
+            if (!hasRealmRaid)
+            {
+                Logger::log(QString("无法识别到【结界框】，任务停止"));
+                return false;
+            }
             clickRealmBox(det);
             waitWithEventProcessing(2000);
 
@@ -75,13 +93,13 @@ namespace scenarios
             {
                 waitWithEventProcessing(1000);
 
-                if (ScriptActions::instance().yoloContainsLabels(0.5, {"common-exit-battle"}, false))
+                if (ScriptActions::instance().yoloContainsLabels(0.5, {"common-exit-battle", "common-chat", "battle-auto"}, false))
                 {
                     Logger::log(QString("准备退出战斗"));
-                    waitRandomWithEventProcessing(1500, 200);
+                    waitWithEventProcessing(1000);
 
                     GameWindow::instance().postKey(VK_ESCAPE);
-                    waitRandomWithEventProcessing(500, 100);
+                    waitRandomWithEventProcessing(300, 100);
                     GameWindow::instance().postKey(VK_RETURN);
 
                     Logger::log(QString("识别失败并点击"));
@@ -227,7 +245,7 @@ namespace scenarios
             UiTextReader& reader = UiTextReader::instance();
             if (!reader.bind(GameWindow::instance().currentPid()))
             {
-                Logger::log(QStringLiteral("门票内存读取失败：无法打开游戏进程"));
+                Logger::log(QStringLiteral("门票读取失败：无法打开游戏进程"));
                 return -1;
             }
 
@@ -267,7 +285,7 @@ namespace scenarios
 
                     if (panelRegions.contains(item.regionBase))
                     {
-                        Logger::log(QString("门票内存读取: %1").arg(item.text));
+                        Logger::log(QString("读取到门票数据: %1").arg(item.text));
                         out = current;
                         return true;
                     }
@@ -281,7 +299,7 @@ namespace scenarios
                 if (fallback >= 0)
                 {
                     // 没找到面板标记文本时退回第一个分母为 30 的分数
-                    Logger::log(QString("门票内存读取(未匹配面板标记，取首个): %1").arg(fallbackRaw));
+                    Logger::log(QString("读取到门票数据(未匹配面板标记，取首个): %1").arg(fallbackRaw));
                     out = fallback;
                     return true;
                 }
@@ -294,7 +312,7 @@ namespace scenarios
             // 记录缓存可能还停留在上一个界面：强制重扫一次再找
             if (reader.refresh() && findTickets(tickets)) return tickets;
 
-            Logger::log(QStringLiteral("门票内存读取失败：未找到 x/%1 文本").arg(kTicketMax));
+            Logger::log(QStringLiteral("门票读取失败：未找到 x/%1 文本").arg(kTicketMax));
             return -1;
         }
     } // namespace
@@ -339,13 +357,13 @@ namespace scenarios
         const int memoryTickets = getNumberOfTicketsFromMemory();
         if (memoryTickets >= 0)
         {
-            Logger::log(QString("门票数量以内存读取为准: %1（OCR=%2）")
+            Logger::log(QString("读取到门票数量数据: %1（OCR=%2）")
                         .arg(memoryTickets)
                         .arg(ocrTickets < 0 ? QStringLiteral("失败") : QString::number(ocrTickets)));
             return memoryTickets;
         }
 
-        Logger::log(QStringLiteral("门票内存读取也失败，按 OCR 结果处理"));
+        Logger::log(QStringLiteral("门票读取失败，按 OCR 结果处理"));
         return ocrTickets < 0 ? 0 : ocrTickets;
     }
 

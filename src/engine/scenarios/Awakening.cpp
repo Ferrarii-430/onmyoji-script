@@ -48,7 +48,8 @@ namespace scenarios
         // 每轮重新读取：任务运行期间在界面上改配置，下一轮即生效
         const QString configId = currentItem.id;
         const bool teamPlay = getSystemConfigValue(configId, "teamPlay", true).toBool(true);
-        Logger::log(QStringLiteral("自动觉醒运行配置: 组队模式=%1").arg(teamPlay));
+        const QString eventPropName = getSystemConfigValue(configId, "eventPropName", "").toString();
+        Logger::log(QStringLiteral("自动觉醒运行配置: 组队模式=%1 | 活动道具名称=%2 ").arg(teamPlay).arg(eventPropName));
 
         currentInterface = getCurrentAwakeningInterface();
         Logger::log(QString("当前处于场景: %1").arg(currentInterface));
@@ -279,11 +280,14 @@ namespace scenarios
             {
                 Logger::log(QString("等待领取觉醒奖励...(%1/%2)").arg(i+1).arg(MAX_WAIT_NUM));
 
-                //判断是否获取到超鬼王门票
-                if (!actions.ocrRecognizesAndClickAny(QStringList{"今日已获得裂变之眼：", "今日已获得裂变之眼", "今日已获得裂变之眼:"}, 0.65, false, QRectF(26.5, 42.4, 47.9, 23.1), ocr::Enhance::Upscale).isEmpty())
+                //判断是否获取 活动道具
+                if (!eventPropName.isEmpty())
                 {
-                    Logger::log(QString("领取超鬼王门票"));
-                    waitRandomWithEventProcessing(1200, 200);
+                    if (!actions.ocrRecognizesAndClickAny(QStringList{eventPropName}, 0.65, true, QRectF(26.5, 41.5, 47.9, 24.0), ocr::Enhance::Upscale).isEmpty())
+                    {
+                        Logger::log(QString("领取: %1").arg(eventPropName));
+                        waitRandomWithEventProcessing(2000, 200);
+                    }
                 }
 
                 if (actions.ocrContainsText("点击屏幕继续", 0.70, QRectF(36.3, 89.0, 27.5, 11.0), ocr::Enhance::Upscale))
@@ -325,7 +329,7 @@ namespace scenarios
 
     team:
         //组队模式下 要进行区分 队长要发送邀请 队员则要等待接受邀请或点击接受邀请
-        //单人模式下 会直接退到御魂副本界面 则无需额外判断
+        //单人模式下 会直接退到觉醒副本界面 则无需额外判断
         if (teamPlay)
         {
             //组队模式
@@ -410,7 +414,7 @@ namespace scenarios
             }
         }else
         {
-            //单机模式下到这里就可以停止逻辑，会自动退到御魂副本界面，从头开始执行逻辑进入战斗即可
+            //单机模式下到这里就可以停止逻辑，会自动退到觉醒副本界面，从头开始执行逻辑进入战斗即可
         }
 
         // 空流程直接返回 false 终止循环，避免被无限重复执行
@@ -437,7 +441,7 @@ namespace scenarios
 
             if (text.contains("觉醒材料"))
             {
-                return 1; //御魂副本选择界面
+                return 1; //觉醒副本选择界面
             }
         }
 

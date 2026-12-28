@@ -144,7 +144,7 @@ void TaskRunner::runLoop()
     });
 
     // 统一收尾：任何退出路径都必须经过这里，否则运行计数与 TLS 指针会残留
-    auto finish = [this, &actions, &window]() {
+    auto finish = [this, &actions, &window](bool logLoopEnd) {
         actions.setShowImageCallback(nullptr);
         actions.setCollaborationGuardEnabled(false);
         // 线程局部实例会常驻到线程退出，主动释放最近一张结果图
@@ -155,7 +155,9 @@ void TaskRunner::runLoop()
         m_running.store(false);
         emit finished();
 
-        Logger::log(QStringLiteral("任务循环结束"));
+        if (logLoopEnd) {
+            Logger::log(QStringLiteral("任务循环结束"));
+        }
 
         window.bindTo(0, nullptr);
         Logger::setThreadTag(QString());
@@ -165,13 +167,13 @@ void TaskRunner::runLoop()
 
     if (!window.locate()) {
         Logger::log(QStringLiteral("窗口未找到"));
-        finish();
+        finish(true);
         return;
     }
 
     if (m_steps.isEmpty()) {
         Logger::log(QStringLiteral("当前方案的内容为空，任务停止"));
-        finish();
+        finish(true);
         return;
     }
 
@@ -295,6 +297,8 @@ void TaskRunner::runLoop()
 
     } while (m_running.load() && (infiniteLoop || number > 0));
 
+    // 正常完成循环后先输出结束标记，再重置跨轮次状态并打印统计
+    Logger::log(QStringLiteral("任务循环结束"));
     // 重置本轮任务用到过的系统方案的跨轮次状态（如阵容锁定标记）。
     // 这些状态本身也是线程局部的，不会影响其他会话
     for (const QJsonValue& stepVal : m_steps) {
@@ -306,8 +310,7 @@ void TaskRunner::runLoop()
     }
 
     // 任务结束后关闭协作守卫与清理缓存，统一在 finish() 里完成
-
-    finish();
+    finish(false);
 }
 
 QString TaskRunner::executeStep(const QJsonObject& step)

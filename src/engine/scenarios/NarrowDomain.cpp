@@ -114,7 +114,7 @@ namespace scenarios
             UiTextReader& reader = UiTextReader::instance();
             if (!reader.bind(GameWindow::instance().currentPid()))
             {
-                Logger::log(QStringLiteral("当前成绩内存读取失败：无法打开游戏进程"));
+                Logger::log(QStringLiteral("当前成绩读取失败：无法打开游戏进程"));
                 return -1;
             }
 
@@ -162,7 +162,7 @@ namespace scenarios
                     const int value = parseNumber(match.captured(1));
                     if (value >= 0)
                     {
-                        Logger::log(QString("当前成绩内存读取: %1（原始文本=[%2]）")
+                        Logger::log(QString("读取到当前成绩数据: %1（原始文本=[%2]）")
                                         .arg(value)
                                         .arg(label->text));
                         out = value;
@@ -194,7 +194,7 @@ namespace scenarios
                 }
                 if (bestValue < 0) return false;
 
-                Logger::log(QString("当前成绩内存读取: %1（标签=[%2]，相距=0x%3）")
+                Logger::log(QString("读取到当前成绩数据: %1（标签=[%2]，相距=0x%3）")
                                 .arg(bestValue)
                                 .arg(label->text)
                                 .arg(bestDist, 0, 16));
@@ -208,7 +208,7 @@ namespace scenarios
             // 记录缓存可能还停留在上一个界面：强制重扫一次再找
             if (reader.refresh() && findScore(score)) return score;
 
-            Logger::log(QStringLiteral("当前成绩内存读取失败：未找到「当前成绩」或其数字记录"));
+            Logger::log(QStringLiteral("当前成绩读取失败：未找到「当前成绩」或其数字记录"));
             return -1;
         }
 
@@ -237,7 +237,7 @@ namespace scenarios
                                                                kOcrScore);
             if (scoreData.isEmpty())
             {
-                Logger::log(QStringLiteral("当前成绩OCR未识别到数据，回退内存读取"));
+                Logger::log(QStringLiteral("当前成绩OCR未识别到数据，重新读取成绩数据"));
             } else
             {
                 const QString text = scoreData[0].toObject()["text"].toString();
@@ -246,7 +246,7 @@ namespace scenarios
                 {
                     return score;
                 }
-                Logger::log(QString("当前成绩OCR识别异常: [%1]，回退内存读取").arg(text));
+                Logger::log(QString("当前成绩OCR识别异常: [%1]，重新读取成绩数据").arg(text));
             }
 
             return getCurrentScoreFromMemory();
@@ -707,7 +707,7 @@ namespace scenarios
         //     return false;
         // }
 
-        //等待分数达到阈值主动退出
+        //等待分数达到阈值主动退出，超时3分钟也执行退出
         // 档位数据单位万；tier 为 0 时取自定义数值，再除以战斗次数 2 与识别到的分数对比
         const int leaderThreshold = narrowDomainResolvedWan(narrowConfig.leader, NarrowDomainRole::Leader) / 2;
         bool isQualified = false;

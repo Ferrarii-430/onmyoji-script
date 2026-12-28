@@ -78,14 +78,14 @@ namespace scenarios
             return tickets;
         }
 
-        Logger::log(QStringLiteral("OCR未识别到突破挑战券数量，切换内存读取"));
+        Logger::log(QStringLiteral("OCR未识别到突破挑战券数量，重新读取突破挑战券数据"));
 
         // 2) 内存读取回退：界面文本形如「已拥有: 30」，优先取与「结界挑战券 /
         //    结界突破挑战券」同一内存区域（同一 UI 面板）的那条。
         UiTextReader& reader = UiTextReader::instance();
         if (!reader.bind(GameWindow::instance().currentPid()))
         {
-            Logger::log(QStringLiteral("突破挑战券内存读取失败：无法打开游戏进程"));
+            Logger::log(QStringLiteral("突破挑战券读取失败：无法打开游戏进程"));
             return -1;
         }
 
@@ -114,7 +114,7 @@ namespace scenarios
                 const int value = match.captured(1).toInt();
                 if (panelRegions.contains(item.regionBase))
                 {
-                    Logger::log(QString("内存读取突破挑战券：%1（原始文本=[%2]）")
+                    Logger::log(QString("读取到突破挑战券数据：%1（原始文本=[%2]）")
                                 .arg(value).arg(item.text));
                     out = value;
                     return true;
@@ -129,7 +129,7 @@ namespace scenarios
             if (fallback >= 0)
             {
                 // 没找到面板标记文本时退回第一条匹配「已拥有: x」的文本
-                Logger::log(QString("内存读取突破挑战券(未匹配面板标记，取首个)：%1（原始文本=[%2]）")
+                Logger::log(QString("读取到突破挑战券数据(未匹配面板标记，取首个)：%1（原始文本=[%2]）")
                             .arg(fallback).arg(fallbackRaw));
                 out = fallback;
                 return true;
@@ -143,7 +143,7 @@ namespace scenarios
         // 记录缓存可能还停留在上一个界面：强制重扫一次再找
         if (reader.refresh() && findTicket(tickets)) return tickets;
 
-        Logger::log(QStringLiteral("突破挑战券获取失败：OCR与内存均未识别到「已拥有: x」"));
+        Logger::log(QStringLiteral("突破挑战券获取失败：未读取到「已拥有: x」数据"));
         return -1;
     }
 
