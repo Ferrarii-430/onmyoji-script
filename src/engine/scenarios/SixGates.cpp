@@ -293,7 +293,13 @@ namespace scenarios
 
                     waitRandomWithEventProcessing(3000, 200);
 
-                    //TODO 此处有问题，需要判断是否获取到柔风抱暖 加上对应技能等级
+                    //判断是否获取到柔风抱暖 加上对应技能等级
+                    if (actions.opencvContains(screenshotPath() + "six-gates-fighting-skill.png", 0.55, true))
+                    {
+                        skillLevel++;
+                        Logger::log(QString("获得柔风抱暖，当前技能等级：%1").arg(skillLevel));
+                        waitWithEventProcessing(500);
+                    }
 
                     //识别是否有“获得奖励”
                     if (actions.ocrRecognizesAndClick("获得奖励", 0.55, true, QRectF(15.6, 10.4, 67.2, 72.4),
@@ -524,7 +530,6 @@ namespace scenarios
                 return true;
             }
 
-            //TODO 需要获取货币数量，否则无法购买，正常都是够的
             int goldNum = getCurrentGoldCoin();
             if (goldNum == -1)
             {
@@ -1834,7 +1839,6 @@ namespace scenarios
             Logger::log(QString("等待战斗结束 (%1/60)").arg(i + 1));
             waitWithEventProcessing(5000);
 
-            //TODO 此处默认只处理 有万向赐福 的情况，没有的会造成无法退出
             if (actions.ocrContainsText("使用", 0.70, QRectF(29.4, 27.3, 41.7, 43.8), ocr::Enhance::Upscale))
             {
                 waitRandomWithEventProcessing(1500, 200);

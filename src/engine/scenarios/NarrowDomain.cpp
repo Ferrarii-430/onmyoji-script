@@ -738,6 +738,14 @@ namespace scenarios
         }
 
         //TODO 退出战斗...
+        //正常都是战斗胜利，不会出现失败
+        for (int i = 0; i < 5; ++i)
+        {
+            // if (actions.opencvContains())
+            // {
+            //
+            // }
+        }
 
         return true;
     }
