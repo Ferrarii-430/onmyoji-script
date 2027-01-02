@@ -76,6 +76,17 @@ QJsonObject narrowDomainConfigToJson(const NarrowDomainConfig &config);
 // 读取指定方案的狭间配置（configId 传空时取当前线程 currentItem.id）
 NarrowDomainConfig loadNarrowDomainConfig(const QString &configId = QString());
 
+// 挑战狭间暗域指定区域的单个目标：战报 -> 区域 -> 目标 -> 前往 -> 挑战 ->
+// 等待成绩达到档位阈值后退出战斗 -> 结算胜利。
+// regionIndex：区域索引 0~3（神龙/孔雀玉/白藏主/黑豹）
+// role：目标等级（首领/副将/精英）
+// targetIndex：目标在所属等级 ROI 列表中的索引（首领 0；副将 0~1；精英 0~2）
+// battleCount：该等级本轮的总战斗次数（2 区域分别对应 2/4/6 等），
+//              用于把配置的总档位数值分摊到单场战斗后与当前成绩比较
+// 返回 true 表示成功完成该目标并结算；false 表示中途失败或目标已被击破。
+bool challengeNarrowDomainTarget(int regionIndex, NarrowDomainRole role, int targetIndex,
+                                 int battleCount);
+
 // 系统方案-狭间暗域：执行一轮狭间暗域活动流程。
 // 返回 true 表示本轮正常完成（继续下一轮循环），false 表示中途失败/任务达成（终止任务循环）。
 // 由 TaskRunner 的循环驱动重复执行，循环次数设为 0 时即无限挂机。

@@ -73,9 +73,9 @@
     {
         "id": "C3A7D2E1-5F84-4B69-9C0A-NARROWDOMAIN",
         "name": "系统方案-狭间暗域",
-        "visible": false,
+        "visible": true,
         "type": "system",
-        "tip": "狭间暗域系统方案，具体流程待补充。",
+        "tip": "狭间暗域系统方案，开启自动阵容要配置【方案名称】和【阵容名称】",
         "systemConfig": [
             {
                 "key": "autoSwitchLineup",
@@ -100,17 +100,17 @@
             ],
             "leader": {
                 "lineupName": "",
-                "tier": 1,
+                "tier": 4,
                 "customWan": 0
             },
             "viceLeader": {
                 "lineupName": "",
-                "tier": 1,
+                "tier": 4,
                 "customWan": 0
             },
             "elite": {
                 "lineupName": "",
-                "tier": 1,
+                "tier": 3,
                 "customWan": 0
             }
         },
