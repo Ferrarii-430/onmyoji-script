@@ -61,6 +61,7 @@ namespace {
     constexpr int  kWaitWalkMaxMs  = 150000;  // 押注结束后等行走开始的上限
     constexpr double kAutoThrowLaneTop = 0.48;  // 车道带上沿（占画面高）
     constexpr double kAutoThrowLaneBot = 0.84;  // 车道带下沿
+    constexpr ClickExclude commonExclude{0.2, 0.2, 0.2, 0.2};
 
     static QHash<uint32_t, QString> heroNames();   // 定义在下方
 
@@ -86,6 +87,7 @@ namespace {
         QString runMode = QStringLiteral("优先级模式");   // 优先级/稀有度/队首
         int rarityMin = 4;                                // 2:N 3:R 4:SR 5:SSR 6:SP
         QStringList itemPrio;                             // 道具优先顺序（仅稀有度/队首模式）
+        bool exitWhenNoTargetBoss = false;                // 本局无目标式神时直接退出
     };
 
     static QString itemLabel(const QString& key)
@@ -168,6 +170,8 @@ namespace {
                 else if (v2 == QStringLiteral("SP")) cfg.rarityMin = 6;
             } else if (k == QLatin1String("itemPriority")) {
                 itemPrioStr = o.value(QStringLiteral("value")).toString();
+            } else if (k == QLatin1String("exitWhenNoTargetBoss")) {
+                cfg.exitWhenNoTargetBoss = o.value(QStringLiteral("value")).toBool(false);
             }
         }
 
@@ -235,6 +239,37 @@ namespace {
             if (keys.contains(key) && !cfg.itemPrio.contains(key)) cfg.itemPrio << key;
         }
         return cfg;
+    }
+
+    // 本局目标式神判定结果：
+    // rosterHits     本局式神名单中命中的优先列表式神（按优先顺序）
+    // candidateIndex 3 选 1 鬼王候选中命中的优先列表式神索引（界面从左到右），未命中为 -1
+    struct GwTargetJudge {
+        QVector<uint32_t> rosterHits;
+        int candidateIndex = -1;
+
+        bool hasTarget() const { return !rosterHits.isEmpty() || candidateIndex >= 0; }
+    };
+
+    // 判断本局是否存在优先列表里的式神：
+    // 命中本局完整名单（roster）或 3 选 1 鬼王候选（candidate）任一即视为有目标；
+    // 两者都未命中时，再由 exitWhenNoTargetBoss 决定是否退出本局。
+    static GwTargetJudge judgeGwTargets(const GwCfg& cfg,
+                                        const QVector<uint32_t>& rosterIds,
+                                        const QVector<uint32_t>& candidateIds)
+    {
+        GwTargetJudge result;
+        for (const PrioEntry& e : cfg.prio) {
+            if (e.isItem || !e.id) continue;
+            if (rosterIds.contains(e.id) && !result.rosterHits.contains(e.id)) {
+                result.rosterHits.push_back(e.id);
+            }
+            if (result.candidateIndex < 0) {
+                const int idx = candidateIds.indexOf(e.id);
+                if (idx >= 0) result.candidateIndex = idx;
+            }
+        }
+        return result;
     }
 
     // 式神稀有度：2:N 3:R 4:SR 5:SSR 6:SP（shishen.json 的 rarity 字段）
@@ -419,6 +454,49 @@ namespace {
     constexpr int kWaitRoundStartMs = 120000;  // 等待回合开始上限
     constexpr int kCollectRoundMs   = 8000;    // 收集阶段上限（名单一次即完整，短采后即汇总）
     constexpr int kEmptyEndStreak   = 2;       // 连续空帧判回合结束
+}
+
+// 旧版町中：点击【百鬼夜行】入口灯笼。
+// 「百鬼夜行」在旧版町中是场景里的灯笼美术字（图片 NPC），不是 font/uifont 的
+// UI 文本记录（实测内存扫描找不到对应文本节点），因此 OCR 识别失败时用实机
+// 裁剪的灯笼模板定位并点击。
+static bool clickGhostWalkEntryOldTingzhong(const QString& screenshotPath)
+{
+    const QString clicked = actions.opencvRecognizesAndClick(
+        screenshotPath + QStringLiteral("old-town-baiguiyexing.png"),
+        0.85, true, false, commonExclude);
+    if (clicked.isEmpty()) {
+        Logger::log(QStringLiteral("旧版町中：灯笼模板未识别到【百鬼夜行】"));
+        return false;
+    }
+    Logger::log(QStringLiteral("旧版町中：已通过灯笼模板点击【百鬼夜行】"));
+    return true;
+}
+
+// 新版町中：点击【百鬼夜行】入口挂旗。
+// 新版町中入口是竖排「百鬼夜行」美术字挂旗（横幅），OCR 按横排整词识别必然
+// 失败，且内存扫描（UTF-16/UTF-8/GBK 全量 + font/uifont 活体记录 + 资源名池）
+// 确认两种町中的入口都不是文本节点、坐标埋在场景节点变换流里无法直接读取，
+// 因此同样用实机裁剪模板定位。模板自匹配 1.000，次高峰仅 0.415，区分度充足。
+static bool clickGhostWalkEntryNewTingzhong(const QString& screenshotPath)
+{
+    const QString clicked = actions.opencvRecognizesAndClick(
+        screenshotPath + QStringLiteral("new-town-baiguiyexing.png"),
+        0.80, true, false, commonExclude);
+    if (clicked.isEmpty()) {
+        Logger::log(QStringLiteral("新版町中：挂旗模板未识别到【百鬼夜行】"));
+        return false;
+    }
+    Logger::log(QStringLiteral("新版町中：已通过挂旗模板点击【百鬼夜行】"));
+    return true;
+}
+
+// OCR 失败后的町中入口兜底：先试旧版灯笼，再试新版挂旗
+static void clickGhostWalkEntryFallback(const QString& screenshotPath)
+{
+    if (!clickGhostWalkEntryOldTingzhong(screenshotPath)) {
+        clickGhostWalkEntryNewTingzhong(screenshotPath);
+    }
 }
 
 // 系统方案-百鬼夜行扫描。
@@ -667,18 +745,60 @@ bool executeGhostWalkScan()
                                         : QStringLiteral("%1(%2)").arg(id).arg(n);
             }
 
-            int pickIndex = -1;
+            // 本局目标判定：优先列表式神命中本局名单或 3 选 1 候选都算有目标
+            const GwCfg cfgPick = loadGwCfg();
+            const GwTargetJudge targetJudge = judgeGwTargets(cfgPick, rosterOrder, cand);
+            if (!cfgPick.ids.isEmpty()) {
+                if (targetJudge.rosterHits.isEmpty()) {
+                    Logger::log(QStringLiteral("百鬼夜行: 本局名单未命中优先列表式神"));
+                } else {
+                    const auto names = heroNames();
+                    QStringList hitNames;
+                    for (const uint32_t id : targetJudge.rosterHits) {
+                        const QString n = names.value(id);
+                        hitNames << (n.isEmpty() ? QString::number(id)
+                                                 : QStringLiteral("%1(%2)").arg(id).arg(n));
+                    }
+                    Logger::log(QStringLiteral("百鬼夜行: 本局名单命中优先列表式神: %1")
+                                    .arg(hitNames.join(QStringLiteral(","))));
+                }
+            }
+
+            int pickIndex = targetJudge.candidateIndex;
             QString reason;
             // 1) 优先队列命中：按队列顺序取第一个出现在候选里的式神
-            const GwCfg cfgPick = loadGwCfg();
-            for (const PrioEntry& e : cfgPick.prio) {
-                if (e.isItem || !e.id) continue;
-                const int idx = cand.indexOf(e.id);
-                if (idx >= 0) {
-                    pickIndex = idx;
-                    reason = QStringLiteral("优先队列");
-                    break;
+            if (pickIndex >= 0) {
+                reason = QStringLiteral("优先队列");
+            } else if (cfgPick.exitWhenNoTargetBoss && !cfgPick.ids.isEmpty() && !targetJudge.hasTarget()) {
+                // 无目标鬼王：开关开启、已配置优先式神，且本局名单与鬼王候选均未命中
+                Logger::log(QStringLiteral("百鬼夜行: 本局无目标式神，按配置退出本局"));
+                waitRandomWithEventProcessing(1200,200);
+                // 点击返回
+                if (actions.yoloRecognizesAndClick(0.60, true, "common-exit-yellow", commonExclude).isEmpty())
+                {
+                    Logger::log(QString("无法识别到【黄色返回】按钮"));
+                    return false;
                 }
+
+                waitRandomWithEventProcessing(1200,200);
+
+                if (actions.yoloRecognizesAndClick(0.65, true, "common-btn-yellow_confirm", commonExclude).isEmpty())
+                {
+                    Logger::log(QString("无法识别到【确定】按钮"));
+                    return false;
+                }
+
+                //需要再次点击百鬼夜行
+                //旧版町中
+                if (actions.ocrRecognizesAndClick("百鬼夜行", 0.65, true, QRectF(0.0, 0.0, 100.0, 100.0), ocr::Enhance::Upscale).isEmpty()) {
+                    Logger::log(QString("无法识别点击【百鬼夜行】"));
+                    //如果OCR识别失败 转为从UI中找到百鬼夜行并点击
+                    //两种町中的入口都是美术字图片（旧版灯笼 / 新版竖排挂旗），
+                    //按旧版 -> 新版顺序尝试模板匹配定位并点击
+                    clickGhostWalkEntryFallback(screenshotPath);
+                }
+                waitWithEventProcessing(2000);
+                return true;
             }
             // 2) 优先队列没有：选稀有度最高的，同稀有度取第一个（最左）
             //    shishen.json 数据不全，候选 id 查不到稀有度时直接默认第一个
