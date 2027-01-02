@@ -9,7 +9,7 @@ namespace scenarios {
 // 实体扫描共享内存（OnmyojiDx11EntityShared_{pid}），无需截图识别。
 bool executeGhostWalkScan();
 
-// 跨轮次状态重置（当前实现无跨轮静态状态，保持接口一致）
+// 跨轮次状态重置：任务结束时输出累计碎片统计并清零
 void resetGhostWalkScanStatus();
 
 } // namespace scenarios

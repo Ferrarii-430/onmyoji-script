@@ -23,6 +23,7 @@
 #include "src/core/AppPaths.h"
 #include "src/core/EventLoopUtils.h"
 #include "src/core/Logger.h"
+#include "src/core/ProfileStore.h"
 #include "src/engine/TaskRunner.h"
 #include "src/engine/ScriptActions.h"
 #include "src/game/GameWindow.h"
@@ -62,6 +63,10 @@ namespace {
     constexpr double kAutoThrowLaneTop = 0.48;  // 车道带上沿（占画面高）
     constexpr double kAutoThrowLaneBot = 0.84;  // 车道带下沿
     constexpr ClickExclude commonExclude{0.2, 0.2, 0.2, 0.2};
+
+    // 跨轮次碎片统计：每轮结算后累加，任务结束由 resetGhostWalkScanStatus 汇总打印并清零
+    thread_local QHash<uint32_t, int> gwTotalFragments;
+    thread_local int gwTotalRounds = 0;
 
     static QHash<uint32_t, QString> heroNames();   // 定义在下方
 
@@ -129,21 +134,10 @@ namespace {
     static GwCfg loadGwCfg()
     {
         GwCfg cfg;
-        QJsonArray sc;
-        QFile f(AppPaths::instance().configPath());
-        if (f.open(QIODevice::ReadOnly)) {
-            const QJsonArray arr = QJsonDocument::fromJson(f.readAll()).array();
-            for (const QJsonValue& v : arr) {
-                const QJsonObject o = v.toObject();
-                const QJsonArray steps = o.value(QStringLiteral("steps")).toArray();
-                bool isGw = false;
-                for (const QJsonValue& sv : steps) {
-                    if (sv.toObject().value(QStringLiteral("type")).toString()
-                        == QLatin1String("SYSTEM_GHOSTWALK_SCAN")) { isGw = true; break; }
-                }
-                if (isGw) { sc = o.value(QStringLiteral("systemConfig")).toArray(); break; }
-            }
-        }
+        // 用当前运行上下文的配置副本：TaskRunner 启动时已把本标签页在界面上
+        // 修改的 systemConfig（如 exitWhenNoTargetBoss）合并进 m_configArray；
+        // 直接读磁盘 config.json 只能拿到方案默认值，界面上的修改不会生效。
+        const QJsonArray sc = getSystemConfig(currentItem.id);
         QString priorityStr;
         QString itemPrioStr;
         for (const QJsonValue& v : sc) {
@@ -279,35 +273,59 @@ namespace {
         return shishen::rarities().value(id, 0);
     }
 
-    // 帧坐标 → 屏幕坐标（用于画标记与 SendInput）
-    // 点击：跟随软件设置里的「鼠标点击模式」。
-    //    Hook        -> DLL 内部 PostMessage 到交换链输出窗口（后台，不抢前台）
-    //    PostMessage -> 找真实接收输入的子窗口再投递
-    //    InputMouse  -> SendInput（真实输入，需前台）
-    static bool hardwareClickScreen(const QPoint& screenPt, QString& detail)
+    // 获取当前游戏画面（后备缓冲区/截图）尺寸。
+    // 高 DPI 缩放下脚本进程看到的物理客户区可能是游戏后备缓冲区的整数倍
+    // （例如 4K 200% 缩放：客户区 2300x1296，后备缓冲区 1150x648）。
+    // Hook 点击、截图 ROI 都使用后备缓冲区坐标系，所有落点必须按该尺寸换算。
+    static cv::Size currentCaptureSize()
     {
         GameWindow& gw = GameWindow::instance();
-        HWND h = gw.handle();
-        if (!IsWindow(h)) {
+        cv::Size size;
+        const QString pid = gw.processId();
+        if (!pid.isEmpty() && capture::getDx11CaptureSize(pid, size)) {
+            gw.setLastCaptureSize(size);
+            return size;
+        }
+        // DLL 共享内存尚未就绪时回退到最近一次截图尺寸（通常由进入/开始按钮的识别刷新）
+        size = gw.lastCaptureSize();
+        if (size.width > 0 && size.height > 0) {
+            return size;
+        }
+        // 最后兜底：按客户区尺寸（100% 缩放下与后备缓冲区一致）
+        RECT rc{};
+        const HWND hw = gw.handle();
+        if (hw && GetClientRect(hw, &rc) && rc.right > 0 && rc.bottom > 0) {
+            size = cv::Size(rc.right - rc.left, rc.bottom - rc.top);
+            gw.setLastCaptureSize(size);
+            return size;
+        }
+        return cv::Size();
+    }
+
+    // 按「截图/后备缓冲区」坐标执行一次点击。
+    // 点击模式分发由 GameWindow::clickInWindow 负责：
+    //    Hook        -> DLL 直接使用后备缓冲区坐标（后台，不抢前台）
+    //    PostMessage -> 映射为客户区坐标后投递
+    //    InputMouse  -> 映射为客户区并转屏幕坐标后 SendInput
+    static bool clickCapturePoint(const QPoint& capturePt, QString& detail)
+    {
+        GameWindow& gw = GameWindow::instance();
+        if (!IsWindow(gw.handle())) {
             detail = QStringLiteral("无效窗口");
             return false;
         }
-
-        POINT cp{ screenPt.x(), screenPt.y() };
-        if (!ScreenToClient(h, &cp)) {
-            detail = QStringLiteral("屏幕坐标换算失败");
+        const cv::Size captureSize = currentCaptureSize();
+        if (captureSize.width <= 0 || captureSize.height <= 0) {
+            detail = QStringLiteral("无法获取画面尺寸");
             return false;
         }
+        const int x = qBound(0, capturePt.x(), captureSize.width - 1);
+        const int y = qBound(0, capturePt.y(), captureSize.height - 1);
+        gw.setLastCaptureSize(captureSize);
+        gw.clickInWindow(cv::Point(x, y), QString());
 
-        // clickInWindow 吃的是截图坐标，这里让「截图→客户区」变成 1:1
-        RECT rc{};
-        if (GetClientRect(h, &rc)) {
-            gw.setLastCaptureSize(cv::Size(rc.right - rc.left, rc.bottom - rc.top));
-        }
-        gw.clickInWindow(cv::Point(cp.x, cp.y), QString());
-
-        detail = QStringLiteral("客户区(%1,%2) 模式=%3")
-                     .arg(cp.x).arg(cp.y)
+        detail = QStringLiteral("画面%1x%2 模式=%3")
+                     .arg(captureSize.width).arg(captureSize.height)
                      .arg(SETTING_CONFIG.getMouseClickMode());
         return true;
     }
@@ -788,6 +806,8 @@ bool executeGhostWalkScan()
                     return false;
                 }
 
+                waitRandomWithEventProcessing(3000,200);
+
                 //需要再次点击百鬼夜行
                 //旧版町中
                 if (actions.ocrRecognizesAndClick("百鬼夜行", 0.65, true, QRectF(0.0, 0.0, 100.0, 100.0), ocr::Enhance::Upscale).isEmpty()) {
@@ -1242,41 +1262,35 @@ bool executeGhostWalkScan()
 
                 // 砸道具：落点在上半屏，和式神互不干扰，砸中即从表里消失
                 if (hasItemPick && clicks < throwCap) {
-                    HWND hwI = GameWindow::instance().handle();
-                    RECT rcI{};
-                    POINT orgI{ 0, 0 };
-                    if (IsWindow(hwI) && GetClientRect(hwI, &rcI)
-                        && ClientToScreen(hwI, &orgI)) {
-                        const double cwI = rcI.right - rcI.left;
-                        const double chI = rcI.bottom - rcI.top;
-                        if (cwI > 16.0 && chI > 16.0) {
-                            // UI 坐标：原点左下、y 向上；设计分辨率 1280x720
-                            const int sxI = qBound(2, int(itemPick.x / 1280.0 * cwI),
-                                                   int(cwI) - 3);
-                            const int syI = qBound(2, int((720.0 - itemPick.y) / 720.0 * chI),
-                                                   int(chI) - 3);
-                            POINT spI{ orgI.x + sxI, orgI.y + syI };
-                            // 同一位置连砸没有意义：道具在动，位置不变说明数据没更新
-                            static int lastIX = -1, lastIY = -1, sameICnt = 0;
-                            if (qAbs(sxI - lastIX) < 6 && qAbs(syI - lastIY) < 6) {
-                                if (++sameICnt >= 3) {
-                                    sameICnt = 0;
-                                    QThread::msleep(300);
-                                    continue;
-                                }
-                            } else {
+                    const cv::Size captureSize = currentCaptureSize();
+                    const double cwI = captureSize.width;
+                    const double chI = captureSize.height;
+                    if (cwI > 16.0 && chI > 16.0) {
+                        // UI 坐标：原点左下、y 向上；设计分辨率 1280x720
+                        const int sxI = qBound(2, int(itemPick.x / 1280.0 * cwI),
+                                               int(cwI) - 3);
+                        const int syI = qBound(2, int((720.0 - itemPick.y) / 720.0 * chI),
+                                               int(chI) - 3);
+                        // 同一位置连砸没有意义：道具在动，位置不变说明数据没更新
+                        static int lastIX = -1, lastIY = -1, sameICnt = 0;
+                        if (qAbs(sxI - lastIX) < 6 && qAbs(syI - lastIY) < 6) {
+                            if (++sameICnt >= 3) {
                                 sameICnt = 0;
+                                QThread::msleep(300);
+                                continue;
                             }
-                            lastIX = sxI;
-                            lastIY = syI;
-                            QString detI;
-                            if (hardwareClickScreen(QPoint(spI.x, spI.y), detI)) {
-                                ++clicks;
-                                Logger::log(QString("百鬼夜行自动投豆: 砸道具 %1 屏幕(%2,%3) %4")
-                                    .arg(itemPick.type).arg(spI.x).arg(spI.y).arg(detI));
-                            }
-                            QThread::msleep(150);
+                        } else {
+                            sameICnt = 0;
                         }
+                        lastIX = sxI;
+                        lastIY = syI;
+                        QString detI;
+                        if (clickCapturePoint(QPoint(sxI, syI), detI)) {
+                            ++clicks;
+                            Logger::log(QString("百鬼夜行自动投豆: 砸道具 %1 捕获(%2,%3) %4")
+                                .arg(itemPick.type).arg(sxI).arg(syI).arg(detI));
+                        }
+                        QThread::msleep(150);
                     }
                     continue;
                 }
@@ -1387,16 +1401,11 @@ bool executeGhostWalkScan()
                 // 减速时 prog 变化率已经跟着降下来了，vWorld 由 prog 差分得出，
                 // 这里再乘一次就是双重减速，提前量会缩到几乎为零反而点左。
 
-                // 不截图：直接用窗口客户区尺寸算落点。
-                // 之前每次点击前截一张图只为拿画幅，是完全多余的。
-                HWND hw = GameWindow::instance().handle();
-                RECT rc{};
-                if (!IsWindow(hw) || !GetClientRect(hw, &rc)) {
-                    QThread::msleep(200);
-                    continue;
-                }
-                const double W = rc.right - rc.left;
-                const double Hh = rc.bottom - rc.top;
+                // 不截图：直接用当前捕获画面（后备缓冲区）尺寸算落点。
+                // 高 DPI 缩放下物理客户区可能是画面的整数倍，必须按画面坐标计算。
+                const cv::Size captureSize = currentCaptureSize();
+                const double W = captureSize.width;
+                const double Hh = captureSize.height;
                 if (W < 16.0 || Hh < 16.0) { QThread::msleep(200); continue; }
 
                 // 提前量只用手动配置值。之前额外加了 220ms 的「出手延迟」，
@@ -1432,20 +1441,18 @@ bool executeGhostWalkScan()
                     const int d = int(QRandomGenerator::global()->bounded(9)) - 4;
                     return qBound(lo, v + d, hi);
                 };
-                POINT sp{ jitter(sx, 2, int(W) - 3), jitter(sy, 2, int(Hh) - 3) };
-                if (!ClientToScreen(hw, &sp)) continue;
-                const QPoint screenPt(sp.x, sp.y);
+                const QPoint capturePt(jitter(sx, 2, int(W) - 3), jitter(sy, 2, int(Hh) - 3));
 
                 QString detail;
-                const bool ok2 = hardwareClickScreen(screenPt, detail);
+                const bool ok2 = clickCapturePoint(capturePt, detail);
                 ++clicks;
                 lastClickId = wantId;
-                Logger::log(QString("百鬼夜行自动投豆: 砸 %1 %2 进度%3 屏幕(%4,%5) y=%6% %7%8")
+                Logger::log(QString("百鬼夜行自动投豆: 砸 %1 %2 进度%3 捕获(%4,%5) y=%6% %7%8")
                     .arg(heroLabel(wantId))
                     .arg(rx != 0.0 ? QString("rx=%1").arg(rx, 0, 'f', 1)
                                    : QString("存活%1s").arg(ageWanted, 0, 'f', 1))
                     .arg(prog, 0, 'f', 2)
-                    .arg(screenPt.x()).arg(screenPt.y()).arg(yPct).arg(detail)
+                    .arg(capturePt.x()).arg(capturePt.y()).arg(yPct).arg(detail)
                     .arg(mul < 0.99
                          ? QString(" 减速x%1").arg(mul, 0, 'f', 2) : QString()));
 
@@ -1470,6 +1477,7 @@ bool executeGhostWalkScan()
                 QThread::msleep(1000);
             }
             if (readReward(rn, rcsv)) {
+                ++gwTotalRounds;
                 QString pretty;
                 QHash<uint32_t, int> count;
                 // 格式是 heroId:count（DLL 从 RewardList 取），旧格式是纯 id
@@ -1477,7 +1485,10 @@ bool executeGhostWalkScan()
                     const QStringList kv = one.trimmed().split(QLatin1Char(':'));
                     const uint32_t id = kv[0].toUInt();
                     const int cnt = kv.size() > 1 ? qMax(1, kv[1].toInt()) : 1;
-                    if (id) count[id] += cnt;
+                    if (id) {
+                        count[id] += cnt;
+                        gwTotalFragments[id] += cnt;
+                    }
                 }
                 int totalGot = 0;
                 for (auto it = count.constBegin(); it != count.constEnd(); ++it) {
@@ -1530,7 +1541,32 @@ bool executeGhostWalkScan()
 
 void resetGhostWalkScanStatus()
 {
-    // 当前实现所有状态均为 execute() 局部变量，无跨轮状态需要重置
+    int totalGot = 0;
+    QVector<QPair<uint32_t, int>> items;
+    for (auto it = gwTotalFragments.constBegin(); it != gwTotalFragments.constEnd(); ++it) {
+        totalGot += it.value();
+        items.push_back({ it.key(), it.value() });
+    }
+    std::sort(items.begin(), items.end(), [](const QPair<uint32_t, int>& a, const QPair<uint32_t, int>& b) {
+        return a.second != b.second ? a.second > b.second : a.first < b.first;
+    });
+
+    QString pretty;
+    const auto names = heroNames();
+    for (const auto& item : items) {
+        const QString n = names.value(item.first);
+        pretty += QStringLiteral("%1(%2)x%3 ")
+                      .arg(item.first)
+                      .arg(n.isEmpty() ? QString::number(item.first) : n)
+                      .arg(item.second);
+    }
+    Logger::log(QString("百鬼夜行碎片统计: 共完成 %1 轮，累计碎片 %2 个：%3")
+        .arg(gwTotalRounds)
+        .arg(totalGot)
+        .arg(pretty.isEmpty() ? QStringLiteral("（无）") : pretty.trimmed()));
+
+    gwTotalFragments.clear();
+    gwTotalRounds = 0;
 }
 
 REGISTER_SCENARIO("SYSTEM_GHOSTWALK_SCAN", executeGhostWalkScan,

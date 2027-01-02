@@ -464,6 +464,41 @@ void logDllInjectionStateChange(bool wasInjectedBefore, const QString& targetPid
 
 } // namespace
 
+// 只读取共享内存头部的当前画面尺寸（游戏后备缓冲区尺寸），不触发截图也不拷贝像素。
+// 高 DPI 缩放下物理客户区可能是该尺寸的整数倍，点击坐标必须按后备缓冲区坐标系换算。
+bool getDx11CaptureSize(const QString& targetPid, cv::Size& size)
+{
+    if (targetPid.isEmpty()) {
+        return false;
+    }
+    const DWORD pid = static_cast<DWORD>(targetPid.toULong());
+    if (!ensureSharedCaptureView(pid)) {
+        return false;
+    }
+
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(g_channel.view, &mbi, sizeof(mbi)) == 0
+        || mbi.RegionSize < sizeof(Dx11CaptureShared)) {
+        return false;
+    }
+
+    const Dx11CaptureShared* hdr = static_cast<const Dx11CaptureShared*>(g_channel.view);
+    if (hdr->magic != DX11_SHARED_MAGIC || hdr->version != DX11_SHARED_VERSION
+        || hdr->status != 0 || hdr->channels != 4) {
+        return false;
+    }
+    const uint64_t width = hdr->width;
+    const uint64_t height = hdr->height;
+    if (width == 0 || height == 0
+        || width > kMaxCaptureDimension || height > kMaxCaptureDimension
+        || width * height * 4 != static_cast<uint64_t>(hdr->dataSize)) {
+        return false;
+    }
+
+    size = cv::Size(static_cast<int>(width), static_cast<int>(height));
+    return true;
+}
+
 bool captureByDllInjection(const QString& targetPid, cv::Mat& winImg)
 {
     // 目标 PID 决定共享内存与事件的名称，后续所有命名对象都依赖它

@@ -10,6 +10,10 @@ namespace capture {
 // 通过注入的 DX11 hook DLL 截图（优先读取共享内存，落盘 PNG 作为回退）
 bool captureByDllInjection(const QString& targetPid, cv::Mat& winImg);
 
+// 读取 DLL 共享内存头部的当前画面尺寸（游戏后备缓冲区尺寸），不触发截图、不拷贝像素。
+// 成功返回 true；DLL 未注入/共享内存尚未就绪/头部非法时返回 false。
+bool getDx11CaptureSize(const QString& targetPid, cv::Size& size);
+
 // 通过注入的 DX11 hook DLL 在指定坐标执行后台点击（截图坐标系）。
 // 优先走跨进程事件快速路径，失败回退到注入器 -click。
 bool clickByDllInjection(const QString& targetPid, int x, int y);
